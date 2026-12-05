@@ -21,5 +21,5 @@ export function isMapData(v: unknown): v is MapData {
   return m.schema === 1 && Array.isArray(m.kinds) && Array.isArray(m.shapes) && !!m.lines;
 }
 
-/** Bereich der Kartengrafik public/map/map.jpg in Spielkoordinaten (cm), wie bei den gängigen Community-Karten */
-export const MAP_IMAGE_BOUNDS = { minX: -324698.832, maxX: 425301.832, minY: -375000, maxY: 375000 };
+/** Bereich der Kartengrafik (public/map) in Spielkoordinaten (cm), wie bei Ficsit Remote Monitoring */
+export const MAP_IMAGE_BOUNDS = { minX: -324698.16796875, maxX: 425301.83203125, minY: -375000, maxY: 375000 };

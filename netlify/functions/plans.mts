@@ -7,7 +7,7 @@
  */
 import type { Config, Context } from '@netlify/functions';
 import { isSavedPlan, planMeta, type PlanMeta, type SavedPlan } from '../../src/shared/plan';
-import { authorOf, fail, handle, json, readJsonBody, requirePassword, store, updateJson } from '../lib/http';
+import { authorOf, fail, handle, json, readJsonBody, requirePassword, store, updateJson, ifVersionOf, versionHeaders } from '../lib/http';
 
 const INDEX = 'index';
 
@@ -23,7 +23,7 @@ export default handle(async (req: Request, context: Context) => {
   if (req.method === 'GET') {
     const res = await s.getWithMetadata(`plan/${id}`, { type: 'text' });
     if (!res) return fail(404, 'Diesen Plan gibt es nicht (mehr).');
-    return new Response(res.data, { headers: { 'content-type': 'application/json; charset=utf-8', etag: res.etag ?? '', 'cache-control': 'no-cache' } });
+    return new Response(res.data, { headers: { 'content-type': 'application/json; charset=utf-8', ...versionHeaders(res.etag), 'cache-control': 'no-cache' } });
   }
 
   const denied = await requirePassword(req);
@@ -44,13 +44,13 @@ export default handle(async (req: Request, context: Context) => {
     }
     if (!isSavedPlan(body) || body.id !== id) return fail(400, 'Der Plan hat ein unerwartetes Format.');
     const plan: SavedPlan = { ...body, updatedAt: new Date().toISOString(), updatedBy: authorOf(req) };
-    const ifMatch = req.headers.get('if-match');
+    const ifMatch = ifVersionOf(req);
     const res = ifMatch ? await s.setJSON(`plan/${id}`, plan, { onlyIfMatch: ifMatch }) : await s.setJSON(`plan/${id}`, plan);
     if (!res.modified) {
       return fail(409, 'Jemand anderes hat den Plan gerade geändert. Lade die Seite neu, um die neue Fassung zu sehen.');
     }
     await updateJson<PlanMeta[]>(s, INDEX, [], (cur) => [planMeta(plan), ...cur.filter((m) => m.id !== id)]);
-    return json(plan, { headers: { etag: res.etag ?? '' } });
+    return json(plan, { headers: versionHeaders(res.etag) });
   }
 
   return fail(405, 'Diese Aktion gibt es hier nicht.');

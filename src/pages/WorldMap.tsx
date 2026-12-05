@@ -2,8 +2,8 @@
  * Weltkarte von oben: Fundamente, Wände, Dächer, Gebäude, Förderbänder, Rohre, Schienen,
  * Stromleitungen und der Zustand der Maschinen. Ebenen lassen sich ein- und ausblenden.
  *
- * Hintergrund: Liegt eine Kartengrafik unter public/map/map.jpg, wird sie passend unterlegt
- * (Bereich siehe MAP_IMAGE_BOUNDS, README). Ohne Grafik bleibt der Hintergrund schlicht.
+ * Hintergrund: die Spielkarte aus public/map (Übersicht 2048 px, beim Reinzoomen Kacheln aus der
+ * 8192-px-Grafik). Bereich siehe MAP_IMAGE_BOUNDS. Farben der Bauten wie im Spiel, unabhängig vom Theme.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -125,12 +125,14 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
   const drag = useRef<{ sx: number; sy: number; vx: number; vy: number; moved: boolean } | null>(null);
   const [picked, setPicked] = useState<Machine | null>(null);
   const [bg, setBg] = useState<HTMLImageElement | null>(null);
+  const tiles = useRef(new Map<string, HTMLImageElement | null>());
+  const [tick, setTick] = useState(0);
   const [theme, setTheme] = useState(document.documentElement.dataset.theme);
 
   useEffect(() => {
     const img = new Image();
     img.onload = () => setBg(img);
-    img.src = '/map/map.jpg';
+    img.src = '/map/overview.webp';
     const el = wrap.current!;
     const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
@@ -155,14 +157,35 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     c.height = size.h * dpr;
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = css('--surface-sunken');
+    ctx.fillStyle = '#1d2b33'; // Meer außerhalb der Grafik
     ctx.fillRect(0, 0, size.w, size.h);
     ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
-    if (bg) {
-      const B = MAP_IMAGE_BOUNDS;
-      ctx.globalAlpha = 0.55;
-      ctx.drawImage(bg, B.minX / 10, B.minY / 10, (B.maxX - B.minX) / 10, (B.maxY - B.minY) / 10);
-      ctx.globalAlpha = 1;
+    const B = MAP_IMAGE_BOUNDS;
+    const W = (B.maxX - B.minX) / 10;
+    const Hh = (B.maxY - B.minY) / 10;
+    if (bg) ctx.drawImage(bg, B.minX / 10, B.minY / 10, W, Hh);
+    // Detailkacheln, sobald die Übersicht gröber als der Bildschirm wäre
+    if (view.k * (W / 2048) > 1.3) {
+      const n = 4;
+      const tw = W / n;
+      const th = Hh / n;
+      const x0 = (-view.x / view.k - B.minX / 10) / tw;
+      const y0 = (-view.y / view.k - B.minY / 10) / th;
+      const x1 = x0 + size.w / view.k / tw;
+      const y1 = y0 + size.h / view.k / th;
+      for (let ty = Math.max(0, Math.floor(y0)); ty <= Math.min(n - 1, Math.floor(y1)); ty++) {
+        for (let tx = Math.max(0, Math.floor(x0)); tx <= Math.min(n - 1, Math.floor(x1)); tx++) {
+          const key = `${tx}-${ty}`;
+          if (!tiles.current.has(key)) {
+            tiles.current.set(key, null);
+            const im = new Image();
+            im.onload = () => { tiles.current.set(key, im); setTick((t) => t + 1); };
+            im.src = `/map/tile-${key}.webp`;
+          }
+          const im = tiles.current.get(key);
+          if (im) ctx.drawImage(im, B.minX / 10 + tx * tw, B.minY / 10 + ty * th, tw + 0.5, th + 0.5);
+        }
+      }
     }
     const px = 1 / view.k; // 1 Bildschirmpixel in Weltkoordinaten
     const fill = (k: LayerKey, color: string, alpha = 1, stroke?: string) => {
@@ -183,19 +206,20 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
       ctx.stroke(p);
       ctx.setLineDash([]);
     };
-    fill('foundation', css('--line-strong'), 0.45);
-    fill('wall', css('--text-muted'), 0.8);
-    line('rail', css('--text'), 12);
-    line('belt', css('--line-strong'), 10);
-    line('pipe', css('--plan-ink'), 8);
-    line('hyper', css('--accent-edge'), 8, [6, 4]);
-    fill('logistics', css('--line-strong'), 1);
-    fill('special', css('--plan-ink'), 0.9);
-    fill('power', css('--warn-ink'), 0.85);
-    fill('extraction', css('--text'), 0.9);
-    fill('production', css('--surface-2'), 1, css('--text'));
-    fill('roof', css('--line-strong'), 0.35);
-    line('powerlines', css('--warn-ink'), 2);
+    // Farben angelehnt ans Spiel: Beton-Fundamente, FICSIT-Orange für Maschinen
+    fill('foundation', '#cfcdc4', 0.92, 'rgba(60,60,55,0.35)');
+    fill('wall', '#8f8c82', 0.95);
+    line('rail', '#2a2a28', 12);
+    line('belt', '#3b3b38', 10);
+    line('pipe', '#e8833a', 8);
+    line('hyper', '#69b7e0', 8, [6, 4]);
+    fill('logistics', '#5e5e5a', 1);
+    fill('special', '#a99bd6', 0.95, '#3b3366');
+    fill('power', '#f2c94c', 0.95, '#5a4610');
+    fill('extraction', '#b07a3c', 0.95, '#3d2a12');
+    fill('production', '#f39a3d', 1, '#4a2a08');
+    fill('roof', '#b6b3aa', 0.55);
+    line('powerlines', '#f7e463', 2);
     if (layers.nodes) {
       const ring: Record<string, string> = { impure: css('--danger-ink'), normal: css('--warn-ink'), pure: css('--accent-edge') };
       const r = Math.max(60, 3 * px);
@@ -211,7 +235,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     }
     if (layers.status) {
       const colors: Record<string, string> = { running: css('--accent-edge'), missingInput: css('--warn-ink'), outputFull: css('--line-strong'), unknown: css('--line-strong') };
-      const r = Math.max(20, 4 * px);
+      const r = Math.max(12, 3 * px);
       for (const m of machines) {
         ctx.fillStyle = colors[m.status] ?? css('--danger-ink');
         ctx.beginPath();
@@ -251,7 +275,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         ctx.fillText(f.name, sx, sy);
       }
     }
-  }, [built, view, size, layers, machines, factories, picked, bg, theme]);
+  }, [built, view, size, layers, machines, factories, picked, bg, theme, tick]);
 
   const pick = (sx: number, sy: number) => {
     if (!view) return;

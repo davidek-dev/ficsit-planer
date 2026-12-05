@@ -8,12 +8,13 @@ import { Link } from 'react-router';
 import { ArrowLeft, ArrowRight, ChevronRight, KanbanSquare, Plus, Trash2, X } from 'lucide-react';
 import { DEFAULT_CURRENT_PHASE } from '../data/phases';
 import { ApiError } from '../lib/api';
-import { milestoneOf, newCard, useBoard, useMutateBoard } from '../lib/board';
+import { milestoneOf, newCard, newSubtask, useBoard, useMutateBoard } from '../lib/board';
 import { useFullPlans, useLatestSnapshot } from '../lib/hooks';
 import { PLAYERS, getSettings, needsLogin } from '../lib/settings';
 import { PasswordDialog } from '../components/PasswordDialog';
 import { Notice } from '../components/ui';
-import type { Card, Column } from '../shared/board';
+import { peopleOf, type Card, type Column, type Subtask } from '../shared/board';
+import { PeoplePicker } from '../components/PeoplePicker';
 import type { SavedPlan } from '../shared/plan';
 
 const COLUMNS: { id: Column; label: string }[] = [
@@ -43,7 +44,7 @@ export function BoardPage() {
   const cards = boardRes?.data.cards ?? [];
   const milestones = [...new Set(cards.map(milestoneOfCard))].sort();
   const visible = cards.filter((c) =>
-    (who === 'alle' || (who === 'offen' ? !c.who : c.who === who))
+    (who === 'alle' || (who === 'offen' ? peopleOf(c).size === 0 : peopleOf(c).has(who)))
     && (epic === 'alle' || c.planId === (epic === 'ohne' ? '' : epic))
     && (milestone === 'alle' || milestoneOfCard(c) === milestone));
 
@@ -58,7 +59,7 @@ export function BoardPage() {
     run((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c)));
   const add = () => {
     if (!title.trim()) return;
-    const card = newCard({ title: title.trim(), planId: epic !== 'alle' && epic !== 'ohne' ? epic : '', who: who !== 'alle' && who !== 'offen' ? who : '' });
+    const card = newCard({ title: title.trim(), planId: epic !== 'alle' && epic !== 'ohne' ? epic : '', who: who !== 'alle' && who !== 'offen' ? [who] : [] });
     run((cs) => [...cs, card]);
     setTitle('');
   };
@@ -135,11 +136,9 @@ export function BoardPage() {
                         <article key={c.id} className="kanban-card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', c.id)} onClick={() => setOpen(c)}>
                           <div style={{ fontWeight: 500, lineHeight: 1.35 }}>{c.title}</div>
                           {c.note && <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginTop: 4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{c.note}</div>}
+                          {c.subtasks.length > 0 && <SubtaskSummary card={c} />}
                           <div className="row between" style={{ marginTop: 'var(--s-3)' }}>
-                            <select className="input small" value={c.who} onClick={(e) => e.stopPropagation()} onChange={(e) => update(c.id, { who: e.target.value })} aria-label="Wer baut das?" style={{ height: 30, width: 140 }}>
-                              <option value="">– offen –</option>
-                              {PLAYERS.map((p) => <option key={p} value={p}>{p}</option>)}
-                            </select>
+                            <PeoplePicker value={c.who} onChange={(w) => update(c.id, { who: w })} size={28} />
                             <span className="row" style={{ gap: 4 }}>
                               {PREV[c.column] && <button className="btn icon small ghost" style={{ width: 30, height: 30 }} aria-label="Zurück" onClick={(e) => { e.stopPropagation(); update(c.id, { column: PREV[c.column]! }); }}><ArrowLeft /></button>}
                               {NEXT[c.column] && <button className="btn icon small" style={{ width: 30, height: 30 }} aria-label="Weiter" onClick={(e) => { e.stopPropagation(); update(c.id, { column: NEXT[c.column]! }); }}><ArrowRight /></button>}
@@ -172,6 +171,21 @@ function groupByEpic(list: Card[]): [string, Card[]][] {
   return [...m.entries()].sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : a[1][0].order - b[1][0].order));
 }
 
+/** Fortschritt der Unteraufgaben und wer dort eingetragen ist */
+function SubtaskSummary({ card }: { card: Card }) {
+  const done = card.subtasks.filter((t) => t.done).length;
+  const people = [...new Set(card.subtasks.flatMap((t) => t.who))].filter((p) => !card.who.includes(p));
+  return (
+    <div style={{ marginTop: 'var(--s-2)' }}>
+      <div className="row between" style={{ fontSize: 'var(--fs-caption)' }}>
+        <span className="muted">{done}/{card.subtasks.length} Unteraufgaben</span>
+        {people.length > 0 && <span className="muted">auch: {people.join(', ')}</span>}
+      </div>
+      <div className="progress-mini" style={{ marginTop: 4 }}><i style={{ width: `${(done / card.subtasks.length) * 100}%` }} /></div>
+    </div>
+  );
+}
+
 function CardDialog({ card, plans, onClose, onSave, onDelete }: {
   card: Card; plans: SavedPlan[]; onClose: () => void; onSave: (p: Partial<Card>) => void; onDelete: () => void;
 }) {
@@ -180,19 +194,40 @@ function CardDialog({ card, plans, onClose, onSave, onDelete }: {
   const [who, setWho] = useState(card.who);
   const [planId, setPlanId] = useState(card.planId);
   const [column, setColumn] = useState(card.column);
+  const [subtasks, setSubtasks] = useState<Subtask[]>(card.subtasks);
+  const [newSub, setNewSub] = useState('');
+  const patchSub = (id: string, p: Partial<Subtask>) => setSubtasks((ts) => ts.map((t) => (t.id === id ? { ...t, ...p } : t)));
+  const addSub = () => { if (newSub.trim()) { setSubtasks((ts) => [...ts, newSubtask(newSub.trim())]); setNewSub(''); } };
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label="Aufgabe bearbeiten" onClick={onClose} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-      <form className="dialog" style={{ width: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); onSave({ title, note, who, planId, column }); }}>
+      <form className="dialog" style={{ width: 640, maxHeight: 'calc(100vh - 64px)', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => { e.preventDefault(); onSave({ title, note, who, planId, column, subtasks }); }}>
         <div className="row between"><h2>Aufgabe</h2><button type="button" className="btn icon small ghost" onClick={onClose} aria-label="Schließen"><X /></button></div>
         <label className="field"><span>Titel</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
         <label className="field"><span>Notiz</span><textarea className="input" style={{ height: 89, padding: 'var(--s-3) var(--s-4)', borderRadius: 'var(--r-l)', resize: 'vertical' }} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-          <label className="field"><span>Wer baut das?</span>
-            <select className="input small" value={who} onChange={(e) => setWho(e.target.value)}><option value="">– offen –</option>{PLAYERS.map((p) => <option key={p} value={p}>{p}</option>)}</select>
-          </label>
+        <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', alignItems: 'end' }}>
+          <div className="field"><span>Wer baut das? (mehrere möglich)</span><PeoplePicker value={who} onChange={setWho} size={36} /></div>
           <label className="field"><span>Epic (Plan)</span>
             <select className="input small" value={planId} onChange={(e) => setPlanId(e.target.value)}><option value="">Ohne Epic</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
           </label>
+        </div>
+        <div className="field">
+          <span>Unteraufgaben {subtasks.length > 0 && `(${subtasks.filter((t) => t.done).length}/${subtasks.length} erledigt)`}</span>
+          <div>
+            {subtasks.map((t) => (
+              <div key={t.id} className={`subtask-row ${t.done ? 'done' : ''}`}>
+                <input type="checkbox" checked={t.done} onChange={(e) => patchSub(t.id, { done: e.target.checked })} aria-label={`${t.title} erledigt`} style={{ width: 18, height: 18, accentColor: 'var(--text)' }} />
+                <input type="text" className="input small" style={{ height: 32, border: 0, background: 'transparent', paddingLeft: 4 }} value={t.title} onChange={(e) => patchSub(t.id, { title: e.target.value })} aria-label="Unteraufgabe" />
+                <PeoplePicker value={t.who} onChange={(w) => patchSub(t.id, { who: w })} size={26} label={`Wer macht ${t.title}?`} />
+                <button type="button" className="btn icon small ghost" style={{ width: 28, height: 28 }} onClick={() => setSubtasks((ts) => ts.filter((x) => x.id !== t.id))} aria-label="Unteraufgabe löschen"><X /></button>
+              </div>
+            ))}
+            <div className="row" style={{ marginTop: 'var(--s-2)' }}>
+              <input className="input small" style={{ flex: 1 }} value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder="Neue Unteraufgabe" aria-label="Neue Unteraufgabe"
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSub(); } }} />
+              <button type="button" className="btn small" onClick={addSub}><Plus aria-hidden="true" />Hinzufügen</button>
+            </div>
+          </div>
         </div>
         <div className="segment" role="radiogroup" aria-label="Spalte" style={{ alignSelf: 'flex-start' }}>
           {COLUMNS.map((c) => <button key={c.id} type="button" role="radio" aria-checked={column === c.id} className={column === c.id ? 'on' : ''} onClick={() => setColumn(c.id)}>{c.label}</button>)}

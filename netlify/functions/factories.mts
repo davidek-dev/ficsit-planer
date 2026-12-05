@@ -4,7 +4,7 @@
  */
 import type { Config } from '@netlify/functions';
 import { EMPTY_OVERRIDES, isOverrides } from '../../src/shared/factories';
-import { fail, handle, json, readJsonBody, requirePassword, store } from '../lib/http';
+import { fail, handle, json, readJsonBody, requirePassword, store, ifVersionOf, versionHeaders } from '../lib/http';
 
 const KEY = 'overrides';
 
@@ -12,7 +12,7 @@ export default handle(async (req: Request) => {
   const s = store('factories');
   if (req.method === 'GET') {
     const res = await s.getWithMetadata(KEY, { type: 'json' });
-    return json(res?.data ?? EMPTY_OVERRIDES, { headers: { etag: res?.etag ?? '' } });
+    return json(res?.data ?? EMPTY_OVERRIDES, { headers: versionHeaders(res?.etag) });
   }
   if (req.method === 'PUT') {
     const denied = await requirePassword(req);
@@ -24,10 +24,10 @@ export default handle(async (req: Request) => {
       return fail(400, 'Die Fabrik-Angaben konnten nicht gelesen werden.');
     }
     if (!isOverrides(body)) return fail(400, 'Die Fabrik-Angaben haben ein unerwartetes Format.');
-    const ifMatch = req.headers.get('if-match');
+    const ifMatch = ifVersionOf(req);
     const res = ifMatch ? await s.setJSON(KEY, body, { onlyIfMatch: ifMatch }) : await s.setJSON(KEY, body);
     if (!res.modified) return fail(409, 'Jemand anderes hat gerade die Fabriken geändert. Lade die Seite neu und versuche es noch einmal.');
-    return json(body, { headers: { etag: res.etag ?? '' } });
+    return json(body, { headers: versionHeaders(res.etag) });
   }
   return fail(405, 'Diese Aktion gibt es hier nicht.');
 });

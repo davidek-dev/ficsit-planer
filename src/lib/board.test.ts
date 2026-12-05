@@ -33,3 +33,20 @@ describe('Aufgaben aus dem Plan', () => {
     expect(cards[0].title).toMatch(/^\d+× /);
   });
 });
+
+describe('Board-Format', () => {
+  it('ältere Karten mit einer Person als Text werden zur Liste', async () => {
+    const { normalizeBoard } = await import('../shared/board');
+    const b = normalizeBoard({ cards: [{ id: 'a', title: 'x', note: '', column: 'todo', who: 'David' as never, planId: '', order: 1, createdBy: '', createdAt: '', updatedAt: '' } as never, { id: 'b', title: 'y', note: '', column: 'done', who: '' as never, planId: '', order: 2, createdBy: '', createdAt: '', updatedAt: '' } as never] });
+    expect(b.cards[0].who).toEqual(['David']);
+    expect(b.cards[1].who).toEqual([]);
+    expect(b.cards[0].subtasks).toEqual([]);
+  });
+  it('Rohstoffe erschließen hat eine Unteraufgabe je Rohstoff', async () => {
+    const res = await solvePlan({ mode: 'targets', inputs: [], objective: 'resources', recipes: defaultRecipeIds(), sloops: 0, useShards: false, targets: [{ item: 'Desc_ModularFrame_C', rate: 10 }] }, solveNode);
+    if (!res.ok) throw new Error('nicht lösbar');
+    const raw = tasksFromPlan('p1', res).find((c) => c.title === 'Rohstoffe erschließen')!;
+    expect(raw.subtasks).toHaveLength(res.raw.length);
+    expect(raw.subtasks.every((t) => t.who.length === 0 && !t.done)).toBe(true);
+  });
+});

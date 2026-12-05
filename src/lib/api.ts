@@ -7,7 +7,7 @@ import type { Snapshot, SnapshotMeta } from '../shared/snapshot';
 import type { PlanMeta, SavedPlan } from '../shared/plan';
 import type { FactoryOverrides } from '../shared/factories';
 import type { MapData } from '../shared/map';
-import type { Board } from '../shared/board';
+import { normalizeBoard, type Board } from '../shared/board';
 
 export class ApiError extends Error {
   status: number;
@@ -27,7 +27,7 @@ async function request<T>(path: string, init: RequestInit = {}, write = false): 
   }
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers });
+    res = await fetch(path, { cache: 'no-store', ...init, headers });
   } catch {
     throw new ApiError(0, 'Keine Verbindung zum Server. Prüfe deine Internetverbindung und versuche es gleich noch einmal.');
   }
@@ -40,7 +40,7 @@ async function request<T>(path: string, init: RequestInit = {}, write = false): 
     } catch { /* keine JSON-Antwort */ }
     throw new ApiError(res.status, message);
   }
-  return { data: (await res.json()) as T, etag: res.headers.get('etag'), status: res.status };
+  return { data: (await res.json()) as T, etag: res.headers.get('x-version') ?? res.headers.get('etag'), status: res.status };
 }
 
 let latestEtag: string | null = null;
@@ -68,13 +68,13 @@ export const api = {
   plans: () => request<PlanMeta[]>('/api/plans').then((r) => r.data),
   plan: (id: string) => request<SavedPlan>(`/api/plans/${id}`),
   savePlan: (p: SavedPlan, etag?: string | null) =>
-    request<SavedPlan>(`/api/plans/${p.id}`, { method: 'PUT', body: JSON.stringify(p), headers: etag ? { 'if-match': etag } : {} }, true),
+    request<SavedPlan>(`/api/plans/${p.id}`, { method: 'PUT', body: JSON.stringify(p), headers: etag ? { 'if-match': etag, 'x-if-version': etag } : {} }, true),
   deletePlan: (id: string) => request<{ ok: true }>(`/api/plans/${id}`, { method: 'DELETE' }, true),
   factories: () => request<FactoryOverrides>('/api/factories'),
   saveFactories: (o: FactoryOverrides, etag?: string | null) =>
-    request<FactoryOverrides>('/api/factories', { method: 'PUT', body: JSON.stringify(o), headers: etag ? { 'if-match': etag } : {} }, true),
-  board: () => request<Board>('/api/board'),
+    request<FactoryOverrides>('/api/factories', { method: 'PUT', body: JSON.stringify(o), headers: etag ? { 'if-match': etag, 'x-if-version': etag } : {} }, true),
+  board: () => request<Board>('/api/board').then((r) => ({ ...r, data: normalizeBoard(r.data) })),
   saveBoard: (b: Board, etag?: string | null) =>
-    request<Board>('/api/board', { method: 'PUT', body: JSON.stringify(b), headers: etag ? { 'if-match': etag } : {} }, true),
+    request<Board>('/api/board', { method: 'PUT', body: JSON.stringify(b), headers: etag ? { 'if-match': etag, 'x-if-version': etag } : {} }, true),
   checkPassword: () => request<{ ok: true }>('/api/auth', { method: 'POST', body: '{}' }, true),
 };

@@ -10,6 +10,20 @@ export const json = (data: unknown, init: ResponseInit = {}) =>
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-cache', ...init.headers },
   });
 
+/**
+ * Versionskennung eines Blobs für die App. Steht zusätzlich in x-version, weil das CDN den
+ * ETag-Header bei komprimierten Antworten umschreiben kann (W/"…"); dann schlug jedes
+ * If-Match fehl und Änderungen wurden auf einen alten Stand angewendet.
+ */
+export const versionHeaders = (etag: string | undefined | null): Record<string, string> =>
+  etag ? { etag, 'x-version': etag } : {};
+
+/** Gewünschte Ausgangsversion beim Schreiben: x-if-version, sonst If-Match (ohne W/-Präfix) */
+export const ifVersionOf = (req: Request): string | null => {
+  const v = req.headers.get('x-if-version') || req.headers.get('if-match');
+  return v ? v.replace(/^W\//, '') : null;
+};
+
 /** Fehlertexte sind für Menschen gedacht und werden in der App direkt angezeigt. */
 export const fail = (status: number, message: string) => json({ error: message }, { status });
 
