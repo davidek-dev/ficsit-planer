@@ -194,8 +194,15 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
       setError('');
       try {
         const lockedAlts = alternateRecipeIds().filter((r) => !effectiveInput.recipes.includes(r));
-        const [res, all] = await solveMany(showLocked ? [effectiveInput, { ...effectiveInput, recipes: [...effectiveInput.recipes, ...lockedAlts] }] : [effectiveInput]);
+        let [res, all] = await solveMany(showLocked ? [effectiveInput, { ...effectiveInput, recipes: [...effectiveInput.recipes, ...lockedAlts] }] : [effectiveInput]);
         if (my !== seq.current) return;
+        // Ziel noch nicht freigeschaltet (z. B. Phase 5)? Dann mit gesperrten Standardrezepten planen und das kennzeichnen
+        if (!res.ok && res.reason === 'unreachable' && !effectiveInput.includeLockedStandard) {
+          const wider = { ...effectiveInput, recipes: [...new Set([...effectiveInput.recipes, ...defaultRecipeIds()])] };
+          [res] = await solveMany([wider]);
+          if (my !== seq.current) return;
+          if (showLocked && res.ok) [all] = await solveMany([{ ...wider, recipes: [...wider.recipes, ...lockedAlts] }]);
+        }
         setResult(res);
         setAlternates(null);
         if (showLocked && res.ok && all?.ok) {
@@ -227,6 +234,8 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
   };
 
   const rows = input.mode === 'maximize' ? 'inputs' : 'targets';
+  const unlockedSet = useMemo(() => new Set(snapshotRecipes ? recipes : input.recipes), [snapshotRecipes, recipes, input.recipes]);
+  const lockedUsed = useMemo(() => new Set(result && result.ok ? result.lines.map((l) => l.recipe).filter((r) => !unlockedSet.has(r)) : []), [result, unlockedSet]);
   const setRate = (list: 'targets' | 'inputs', item: string, rate: number) =>
     updateInput({ [list]: input[list].map((t) => (t.item === item ? { ...t, rate } : t)) });
   const sloopsOwned = snapshot?.storage.find((s) => s.item === 'Desc_WAT1_C')?.amount;
@@ -328,8 +337,15 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
       ) : !result.ok ? (
         <div className="card"><FailureView failure={result} onAllowLocked={input.includeLockedStandard ? undefined : () => updateInput({ includeLockedStandard: true })} /></div>
       ) : (
-        <div style={{ opacity: busy ? 0.6 : 1, transition: 'opacity 180ms' }}>
+        <div style={{ opacity: busy ? 0.6 : 1, transition: 'opacity 180ms' }} className="stack">
+          {lockedUsed.size > 0 && (
+            <Notice kind="warn">
+              Dieser Plan nutzt {lockedUsed.size} noch nicht freigeschaltete {lockedUsed.size === 1 ? 'Rezept' : 'Rezepte'}, z. B. {[...lockedUsed].slice(0, 3).map(recipeName).join(', ')}.
+              Im Diagramm und in der Tabelle sind sie als „gesperrt“ markiert. Gebaut werden kann das erst nach dem Freischalten.
+            </Notice>
+          )}
           <PlanResultView
+            locked={lockedUsed}
             result={result} checklist={plan.checklist} onChecklist={onChecklist} alternates={showLocked ? alternates : null}
             objectiveLabel={OBJECTIVES.find((o) => o.value === input.objective)!.label}
             referencePowerMW={plan.origin === 'import:phase5' ? PHASE5_IMPORT.referencePowerMW : undefined}

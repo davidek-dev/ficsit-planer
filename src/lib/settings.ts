@@ -3,13 +3,15 @@
  * localStorage kann in manchen Umgebungen fehlen oder werfen – deshalb immer mit try/catch.
  */
 import { useSyncExternalStore } from 'react';
+import { setLang, type Lang } from '../calc/gamedata';
 
 export type ThemePref = 'system' | 'light' | 'dark';
-export interface Settings { password: string; userName: string; theme: ThemePref }
+export interface Settings { password: string; userName: string; theme: ThemePref; lang: Lang }
 
 const KEY = 'ficsit-planer:settings';
-const DEFAULTS: Settings = { password: '', userName: '', theme: 'system' };
+const DEFAULTS: Settings = { password: '', userName: '', theme: 'system', lang: 'de' };
 let memory: Settings = load();
+setLang(memory.lang);
 const listeners = new Set<() => void>();
 
 function load(): Settings {
@@ -26,6 +28,7 @@ export function getSettings(): Settings { return memory; }
 export function updateSettings(patch: Partial<Settings>) {
   memory = { ...memory, ...patch };
   try { localStorage.setItem(KEY, JSON.stringify(memory)); } catch { /* nur im Speicher */ }
+  setLang(memory.lang);
   listeners.forEach((l) => l());
   applyTheme();
 }

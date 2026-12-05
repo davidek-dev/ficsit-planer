@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowDownUp, Factory, Hourglass, Rocket, Search, Zap, RefreshCw, AlertTriangle } from 'lucide-react';
-import { itemName } from '../calc/gamedata';
+import { getLang, itemName } from '../calc/gamedata';
 import { PHASES } from '../data/phases';
 import { duration, fmt, fmtMW, fmtPct } from '../lib/format';
 import { useLatestSnapshot } from '../lib/hooks';
@@ -67,7 +67,7 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
         <article className="card lime" style={{ gridColumn: 'span 5' }}>
           <div className="card-head">
             <h2 className="card-title"><span className="tile-icon"><Rocket aria-hidden="true" /></span>Weltraumaufzug</h2>
-            <span className="badge ink">{elevator.done ? 'Abgeschlossen' : `Phase ${elevator.phase}${phase ? ` · ${phase.name.de}` : ''}`}</span>
+            <span className="badge ink">{elevator.done ? 'Abgeschlossen' : `Phase ${elevator.phase}${phase ? ` · ${phase.name[getLang()]}` : ''}`}</span>
           </div>
           <div className="row" style={{ alignItems: 'flex-end', gap: 'var(--s-4)', marginBottom: 'var(--s-4)' }}>
             <span className="dot dot-xl num" aria-label={`${Math.round(elevator.progress * 100)} Prozent`}>{Math.floor(elevator.progress * 100)}<span style={{ fontSize: '0.45em' }}>%</span></span>

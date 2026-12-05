@@ -3,13 +3,13 @@
  */
 import { useState, type ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
-import { GD, itemName } from '../calc/gamedata';
+import { GD, iconOf, itemName } from '../calc/gamedata';
 import { fmt, fmtSigned, timeAgo } from '../lib/format';
 import { useNow } from '../lib/hooks';
 import type { Snapshot } from '../shared/snapshot';
 
 export function ItemIcon({ id, size = 'm' }: { id: string; size?: 's' | 'm' | 'l' }) {
-  const src = GD.items[id]?.icon ?? GD.buildings[id]?.icon ?? null;
+  const src = iconOf(id);
   const [broken, setBroken] = useState(false);
   const name = itemName(id);
   const abbr = name.split(/[\s-]+/).map((w) => w[0]).join('').slice(0, 3).toUpperCase();

@@ -1,42 +1,49 @@
 /**
  * Produktionsbaum als Diagramm: Rohstoffe links, Endprodukte rechts.
- * Layout mit dagre, Darstellung als SVG mit HTML-Knoten. Ziehen verschiebt, Mausrad zoomt.
+ * Jeder Knoten zeigt das Gebäude (Anzahl, Taktrate) und was es herstellt.
+ * Startlayout mit dagre; Knoten lassen sich verschieben, der Hintergrund zieht die Ansicht,
+ * das Mausrad zoomt.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent } from 'react';
 import dagre from '@dagrejs/dagre';
-import { Maximize2, Minus, Plus } from 'lucide-react';
-import { GD, buildingName, itemName, recipeName } from '../calc/gamedata';
-import type { PlanResult } from '../calc/planner';
+import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
+import { GD, buildingName, getLang, itemName, recipeName } from '../calc/gamedata';
+import { bestExtractor, type PlanResult } from '../calc/planner';
 import { fmt } from '../lib/format';
 import { ItemIcon } from '../components/ui';
 
-const W = 233;
+const W = 260;
 const H = 89;
 
-interface Node { id: string; kind: 'raw' | 'recipe' | 'out' | 'in'; x: number; y: number }
+interface Pos { x: number; y: number }
+type Kind = 'raw' | 'recipe' | 'out' | 'in';
+type Drag =
+  | { kind: 'view'; sx: number; sy: number; vx: number; vy: number }
+  | { kind: 'node'; id: string; sx: number; sy: number; nx: number; ny: number };
 
-export function Diagram({ result }: { result: PlanResult }) {
+export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<string> }) {
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph({ multigraph: true });
-    g.setGraph({ rankdir: 'LR', nodesep: 21, ranksep: 144, marginx: 34, marginy: 34 });
+    g.setGraph({ rankdir: 'LR', nodesep: 34, ranksep: 233, marginx: 34, marginy: 34 });
     g.setDefaultEdgeLabel(() => ({}));
     const ids = new Set<string>();
     for (const e of result.edges) { ids.add(e.from); ids.add(e.to); }
     for (const id of ids) g.setNode(id, { width: W, height: H });
-    result.edges.forEach((e, i) => g.setEdge(e.from, e.to, { width: 89, height: 21, labelpos: 'c' }, `e${i}`));
+    result.edges.forEach((e, i) => g.setEdge(e.from, e.to, {}, `e${i}`));
     dagre.layout(g);
-    const nodes: Node[] = [...ids].map((id) => {
-      const n = g.node(id);
-      return { id, kind: id.split(':')[0] as Node['kind'], x: n.x - W / 2, y: n.y - H / 2 };
-    });
-    const edges = result.edges.map((e, i) => ({ ...e, points: g.edge({ v: e.from, w: e.to, name: `e${i}` }).points as { x: number; y: number }[] }));
+    const pos: Record<string, Pos> = {};
+    for (const id of ids) { const n = g.node(id); pos[id] = { x: n.x - W / 2, y: n.y - H / 2 }; }
     const gr = g.graph();
-    return { nodes, edges, width: gr.width ?? 800, height: gr.height ?? 600 };
+    return { pos, ids: [...ids], width: gr.width ?? 800, height: gr.height ?? 600 };
   }, [result]);
 
+  const [pos, setPos] = useState(layout.pos);
+  const [view, setView] = useState({ x: 0, y: 0, k: 0.75 });
   const box = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ x: 0, y: 0, k: 0.7 });
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  const drag = useRef<Drag | null>(null);
+  const viewRef = useRef(view);
+  useEffect(() => { viewRef.current = view; }, [view]);
+
   const fit = () => {
     const el = box.current;
     if (!el) return;
@@ -50,34 +57,62 @@ export function Diagram({ result }: { result: PlanResult }) {
     const fitK = Math.min(el.clientWidth / layout.width, el.clientHeight / layout.height);
     if (fitK >= 0.6) return fit();
     const k = 0.75;
-    const outs = layout.nodes.filter((n) => n.kind === 'out');
-    const cy = outs.length ? outs.reduce((a, n) => a + n.y + H / 2, 0) / outs.length : layout.height / 2;
+    const outs = layout.ids.filter((id) => id.startsWith('out:'));
+    const cy = outs.length ? outs.reduce((a, id) => a + layout.pos[id].y + H / 2, 0) / outs.length : layout.height / 2;
     setView({ k, x: el.clientWidth - layout.width * k - 21, y: el.clientHeight / 2 - cy * k });
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(focusOutputs, [layout]);
-  const zoom = (factor: number, cx?: number, cy?: number) => setView((v) => {
+  useEffect(() => {
+    setPos(layout.pos);
+    focusOutputs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
+
+  const zoom = (factor: number, cx?: number, cy?: number) => {
     const el = box.current;
+    const v = viewRef.current;
     const px = cx ?? (el ? el.clientWidth / 2 : 0);
     const py = cy ?? (el ? el.clientHeight / 2 : 0);
     const k = Math.min(2, Math.max(0.15, v.k * factor));
-    return { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k };
-  });
-  const lineMap = new Map(result.lines.map((l) => [l.recipe, l]));
+    setView({ k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k });
+  };
+
+  const onDown = (e: RPointerEvent) => {
+    if ((e.target as Element).closest('button')) return;
+    const id = (e.target as Element).closest('[data-node]')?.getAttribute('data-node');
+    if (id && pos[id]) drag.current = { kind: 'node', id, sx: e.clientX, sy: e.clientY, nx: pos[id].x, ny: pos[id].y };
+    else drag.current = { kind: 'view', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+    box.current?.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: RPointerEvent) => {
+    // Werte hier auslesen, nicht erst im State-Updater: drag.current kann dort schon wieder null sein
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    if (d.kind === 'view') {
+      setView((v) => ({ ...v, x: d.vx + dx, y: d.vy + dy }));
+    } else {
+      const k = viewRef.current.k;
+      setPos((p) => ({ ...p, [d.id]: { x: d.nx + dx / k, y: d.ny + dy / k } }));
+    }
+  };
+  const onUp = () => { drag.current = null; };
+
+  const lineMap = useMemo(() => new Map(result.lines.map((l) => [l.recipe, l])), [result]);
+  const lang = getLang();
 
   return (
     <div
       className="diagram" ref={box}
       onWheel={(e: WheelEvent) => { const r = box.current!.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top); }}
-      onPointerDown={(e: PointerEvent) => { if ((e.target as Element).closest('button')) return; drag.current = { x: e.clientX - view.x, y: e.clientY - view.y }; (e.target as Element).setPointerCapture?.(e.pointerId); }}
-      onPointerMove={(e: PointerEvent) => { if (drag.current) setView((v) => ({ ...v, x: e.clientX - drag.current!.x, y: e.clientY - drag.current!.y })); }}
-      onPointerUp={() => { drag.current = null; }}
+      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       role="img" aria-label="Produktionsbaum. Die gleichen Angaben stehen in der Tabelle."
     >
       <div className="diagram-tools">
         <button className="btn icon small" onClick={() => zoom(1.2)} aria-label="Vergrößern"><Plus /></button>
         <button className="btn icon small" onClick={() => zoom(1 / 1.2)} aria-label="Verkleinern"><Minus /></button>
         <button className="btn icon small" onClick={fit} aria-label="Alles zeigen" title="Alles zeigen"><Maximize2 /></button>
+        <button className="btn icon small" onClick={() => setPos(layout.pos)} aria-label="Anordnung zurücksetzen" title="Anordnung zurücksetzen"><RotateCcw /></button>
         <button className="btn small" onClick={focusOutputs}>Zu den Endprodukten</button>
       </div>
       <svg width="100%" height="100%">
@@ -87,16 +122,24 @@ export function Diagram({ result }: { result: PlanResult }) {
           </marker>
         </defs>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          {layout.edges.map((e, i) => {
-            const d = e.points.map((p, j) => `${j === 0 ? 'M' : 'L'}${p.x} ${p.y}`).join(' ');
-            const mid = e.points[Math.floor(e.points.length / 2)];
+          {result.edges.map((e, i) => {
+            const a = pos[e.from];
+            const b = pos[e.to];
+            if (!a || !b) return null;
+            const x1 = a.x + W;
+            const y1 = a.y + H / 2;
+            const x2 = b.x - 4;
+            const y2 = b.y + H / 2;
+            const c = Math.max(55, Math.abs(x2 - x1) / 2);
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
             const fluid = GD.items[e.item]?.form !== 'solid';
             const tier = (fluid ? GD.pipes : GD.belts).find((t) => t.id === e.transport.id);
-            const tierLabel = tier ? `${e.transport.count > 1 ? `${e.transport.count}× ` : ''}${tier.name.de.replace('Förderband ', '').replace('Pipeline ', 'Rohr ')}` : '';
+            const tierLabel = tier ? `${e.transport.count > 1 ? `${e.transport.count}× ` : ''}${tier.name[lang].replace(/^(Förderband|Conveyor Belt) /, '').replace(/^Pipeline /, 'Rohr ')}` : '';
             return (
               <g key={i}>
-                <path d={d} fill="none" stroke="var(--line-strong)" strokeWidth={1.5} strokeDasharray={fluid ? '5 4' : undefined} markerEnd="url(#arr)" />
-                <foreignObject x={mid.x - 80} y={mid.y - 12} width={160} height={24} style={{ overflow: 'visible' }}>
+                <path d={`M${x1} ${y1} C${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`} fill="none" stroke="var(--line-strong)" strokeWidth={1.5} strokeDasharray={fluid ? '5 4' : undefined} markerEnd="url(#arr)" />
+                <foreignObject x={mx - 110} y={my - 12} width={220} height={24} style={{ overflow: 'visible', pointerEvents: 'none' }}>
                   <div style={{ display: 'flex', justifyContent: 'center' }}>
                     <span style={{ display: 'inline-flex', gap: 5, alignItems: 'center', background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: 999, padding: '1px 8px', fontSize: 11, whiteSpace: 'nowrap' }}>
                       <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(e.rate, 1)}</span>
@@ -108,40 +151,76 @@ export function Diagram({ result }: { result: PlanResult }) {
               </g>
             );
           })}
-          {layout.nodes.map((n) => {
-            const [, ref] = n.id.split(/:(.+)/);
-            const line = n.kind === 'recipe' ? lineMap.get(ref) : undefined;
-            const item = n.kind === 'recipe' ? GD.recipes[ref]?.outputs[0]?.item ?? '' : ref;
-            const cls = n.kind === 'out' ? 'target' : n.kind === 'raw' || n.kind === 'in' ? 'raw' : '';
-            const amount = n.kind === 'raw' ? result.raw.find((r) => r.item === ref)?.rate
-              : n.kind === 'in' ? result.usedInputs.find((r) => r.item === ref)?.rate
-              : n.kind === 'out' ? result.outputs.find((r) => r.item === ref)?.rate : undefined;
+          {layout.ids.map((id) => {
+            const p = pos[id];
+            if (!p) return null;
+            const [kindRaw, ref] = id.split(/:(.+)/);
+            const kind = kindRaw as Kind;
             return (
-              <g key={n.id} transform={`translate(${n.x} ${n.y})`}>
-                <rect className={`node-card ${cls}`} width={W} height={H} rx={21} strokeWidth={1} />
-                <foreignObject x={0} y={0} width={W} height={H}>
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', height: '100%', padding: '0 13px', color: cls === 'raw' ? 'var(--on-inverse)' : cls === 'target' ? '#121312' : 'var(--text)' }}>
-                    <ItemIcon id={item} />
-                    <div style={{ minWidth: 0, lineHeight: 1.3 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {n.kind === 'recipe' ? recipeName(ref) : itemName(ref)}
-                      </div>
-                      <div style={{ fontSize: 11, opacity: 0.75 }}>
-                        {line
-                          ? line.groups.map((gr) => `${gr.count}× ${fmt(gr.clock, 2)} %${gr.sloops ? ` +${gr.sloops} S` : ''}`).join(', ')
-                          : n.kind === 'raw' ? `Abbau ${fmt(amount ?? 0, 1)}/min`
-                          : n.kind === 'in' ? `Vorhanden ${fmt(amount ?? 0, 1)}/min`
-                          : `Ziel ${fmt(amount ?? 0, 2)}/min`}
-                      </div>
-                      {line && <div style={{ fontSize: 11, opacity: 0.6 }}>{buildingName(line.building)} · {fmt(line.power, 0)} MW</div>}
-                    </div>
-                  </div>
+              <g key={id} transform={`translate(${p.x} ${p.y})`} data-node={id} style={{ cursor: 'move' }}>
+                <rect className={`node-card ${kind === 'out' ? 'target' : kind === 'raw' || kind === 'in' ? 'raw' : ''}`} width={W} height={H} rx={21} strokeWidth={1} />
+                <foreignObject x={0} y={0} width={W} height={H} style={{ pointerEvents: 'none' }}>
+                  <NodeBody kind={kind} refId={ref} result={result} line={kind === 'recipe' ? lineMap.get(ref) : undefined} locked={kind === 'recipe' && !!locked?.has(ref)} />
                 </foreignObject>
               </g>
             );
           })}
         </g>
       </svg>
+    </div>
+  );
+}
+
+function NodeBody({ kind, refId, result, line, locked }: {
+  kind: Kind; refId: string; result: PlanResult; line?: PlanResult['lines'][number]; locked: boolean;
+}) {
+  const color = kind === 'raw' || kind === 'in' ? 'var(--on-inverse)' : kind === 'out' ? '#121312' : 'var(--text)';
+  const small = { fontSize: 11, opacity: 0.72, whiteSpace: 'nowrap' as const, overflow: 'hidden', textOverflow: 'ellipsis' };
+  let icon = refId;
+  let title = '';
+  let sub = '';
+  let detail = '';
+  let badgeItem: string | null = null;
+  if (kind === 'recipe' && line) {
+    const count = line.groups.reduce((a, g) => a + g.count, 0);
+    const out = GD.recipes[refId]?.outputs[0];
+    const rate = line.outputs.find((o) => o.item === out?.item)?.rate ?? 0;
+    icon = line.building;
+    badgeItem = out?.item ?? null;
+    title = `${count}× ${buildingName(line.building)}`;
+    sub = line.groups.map((g) => `${g.count}× ${fmt(g.clock, 2)} %${g.sloops ? ` +${g.sloops} S` : ''}`).join(' · ');
+    detail = `${recipeName(refId).replace(/^(Alternativ|Alternate): /, '')} · ${fmt(rate, 1)}/min · ${fmt(line.power, 0)} MW`;
+  } else if (kind === 'raw') {
+    const raw = result.raw.find((r) => r.item === refId);
+    const ex = bestExtractor(refId);
+    const normal = raw?.extractors.find((e) => e.purity === 'normal');
+    icon = ex?.id ?? refId;
+    badgeItem = refId;
+    title = itemName(refId);
+    sub = `Abbau ${fmt(raw?.rate ?? 0, 1)}/min`;
+    detail = normal && ex ? `${normal.at100}× ${buildingName(ex.id)} (normal, 100 %)` : '';
+  } else if (kind === 'in') {
+    title = itemName(refId);
+    sub = `Vorhanden ${fmt(result.usedInputs.find((r) => r.item === refId)?.rate ?? 0, 1)}/min`;
+  } else {
+    title = itemName(refId);
+    sub = `Ziel ${fmt(result.outputs.find((r) => r.item === refId)?.rate ?? 0, 2)}/min`;
+  }
+  return (
+    <div style={{ display: 'flex', gap: 10, alignItems: 'center', height: '100%', padding: '0 13px', color }}>
+      <span style={{ position: 'relative', flexShrink: 0 }}>
+        <ItemIcon id={icon} size="l" />
+        {badgeItem && badgeItem !== icon && (
+          <span style={{ position: 'absolute', right: -6, bottom: -6 }}><ItemIcon id={badgeItem} size="s" /></span>
+        )}
+      </span>
+      <div style={{ minWidth: 0, lineHeight: 1.3 }}>
+        <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {title} {locked && <span className="badge bad" style={{ height: 16, fontSize: 9, verticalAlign: 1 }}>gesperrt</span>}
+        </div>
+        <div style={small}>{sub}</div>
+        {detail && <div style={{ ...small, opacity: 0.6 }}>{detail}</div>}
+      </div>
     </div>
   );
 }

@@ -33,9 +33,13 @@ let lang: Lang = 'de';
 export const setLang = (l: Lang) => { lang = l; };
 export const getLang = () => lang;
 
-export const itemName = (id: string) => GD.items[id]?.name[lang] ?? id;
+/** Gebäude zu einer ID, egal ob Build_X_C oder Desc_X_C übergeben wird */
+export const buildingOf = (id: string) => GD.buildings[id] ?? GD.buildings[id.replace(/^Desc_/, 'Build_')];
+export const itemName = (id: string) => GD.items[id]?.name[lang] ?? buildingOf(id)?.name[lang] ?? id;
+/** Icon-Pfad für Items und Gebäude */
+export const iconOf = (id: string): string | null => GD.items[id]?.icon ?? buildingOf(id)?.icon ?? null;
 export const recipeName = (id: string) => GD.recipes[id]?.name[lang] ?? id;
-export const buildingName = (id: string) => GD.buildings[id]?.name[lang] ?? id;
+export const buildingName = (id: string) => buildingOf(id)?.name[lang] ?? id;
 export const isFluid = (id: string) => GD.items[id]?.form !== 'solid' && GD.items[id] !== undefined;
 export const unit = (id: string) => (isFluid(id) ? 'm³/min' : '/min');
 

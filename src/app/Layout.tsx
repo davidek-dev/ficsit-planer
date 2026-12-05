@@ -15,7 +15,7 @@ const NEXT_THEME: Record<ThemePref, ThemePref> = { system: 'light', light: 'dark
 const THEME_LABEL: Record<ThemePref, string> = { system: 'Farbschema: wie System', light: 'Farbschema: hell', dark: 'Farbschema: dunkel' };
 
 export function Layout() {
-  const { theme } = useSettings();
+  const { theme, lang } = useSettings();
   const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : SunMoon;
   return (
     <div className="app">
@@ -35,7 +35,8 @@ export function Layout() {
         </NavLink>
       </nav>
       <main className="main">
-        <Outlet />
+        {/* key: bei Sprachwechsel neu aufbauen, damit alle Namen neu berechnet werden */}
+        <Outlet key={lang} />
       </main>
     </div>
   );

@@ -26,6 +26,15 @@ export function SettingsPage() {
         </div>
         <hr className="hr" />
         <div className="row between">
+          <div>
+            <div className="label">Spielbegriffe</div>
+            <div className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Namen von Items, Rezepten und Gebäuden. Gilt nur auf diesem Gerät.</div>
+          </div>
+          <Segment<'de' | 'en'> label="Sprache der Spielbegriffe" value={s.lang} onChange={(lang) => updateSettings({ lang })}
+            options={[{ value: 'de', label: 'Deutsch' }, { value: 'en', label: 'Englisch' }]} />
+        </div>
+        <hr className="hr" />
+        <div className="row between">
           <div className="label">Spieldaten</div>
           <span className="muted">Satisfactory {GD.gameVersion} · Stand {GD.generatedAt}</span>
         </div>

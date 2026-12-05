@@ -20,7 +20,8 @@ type Tab = 'diagram' | 'table' | 'raw' | 'byproducts' | 'materials' | 'checklist
 
 export interface AlternateTip { recipe: string; gain: number }
 
-export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId }: {
+export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId, locked }: {
+  locked?: Set<string>;
   snapshot: Snapshot | null;
   factories: Factory[];
   planId?: string;
@@ -102,7 +103,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
           ))}
         </div>
 
-        {tab === 'diagram' && <Diagram result={result} />}
+        {tab === 'diagram' && <Diagram result={result} locked={locked} />}
         {tab === 'compare' && <PlanVsActual result={result} snapshot={snapshot} factories={factories} planId={planId} />}
 
         {tab === 'table' && (
@@ -111,7 +112,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
             <tbody>
               {result.lines.map((l) => (
                 <tr key={l.recipe}>
-                  <td><ItemCell id={GD.recipes[l.recipe].outputs[0].item} sub={GD.recipes[l.recipe].alternate ? <span className="badge plan">Alternativ</span> : buildingName(l.building)} />
+                  <td><ItemCell id={GD.recipes[l.recipe].outputs[0].item} sub={<>{GD.recipes[l.recipe].alternate ? <span className="badge plan">Alternativ</span> : buildingName(l.building)}{locked?.has(l.recipe) && <span className="badge bad" style={{ marginLeft: 4 }}>gesperrt</span>}</>} />
                     {GD.recipes[l.recipe].alternate && <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginLeft: 47 }}>{recipeName(l.recipe)} · {buildingName(l.building)}</div>}
                   </td>
                   <td><GroupText line={l} /></td>
@@ -173,7 +174,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
               <h4 className="label" style={{ margin: '0 0 var(--s-3)' }}><Wrench size={12} aria-hidden="true" /> Gebäude</h4>
               <table className="table"><tbody>
                 {result.buildings.map((b) => (
-                  <tr key={b.building}><td><ItemCell id={b.building.replace(/^Build_/, 'Desc_')} sub={buildingName(b.building)} /></td><td className="r num">{b.count}×</td></tr>
+                  <tr key={b.building}><td><ItemCell id={b.building} /></td><td className="r num">{b.count}×</td></tr>
                 ))}
               </tbody></table>
             </div>
