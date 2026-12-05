@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Map as MapIcon, Maximize2, Minus, Plus } from 'lucide-react';
+import { Map as MapIcon, Minus, Plus, Scan } from 'lucide-react';
+import { FullscreenBackdrop, FullscreenButton, useFullscreen, useWheelZoom } from '../lib/viewport';
 import { buildingName, recipeName } from '../calc/gamedata';
 import { api } from '../lib/api';
 import { buildFactories } from '../lib/factories';
@@ -131,7 +132,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     img.onload = () => setBg(img);
     img.src = '/map/map.jpg';
     const el = wrap.current!;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: Math.max(610, window.innerHeight - 200) }));
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
     const mo = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -265,6 +266,13 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     setPicked(best);
   };
 
+  const [full, setFull] = useFullscreen();
+  const refit = useRef(false);
+  useEffect(() => { refit.current = true; }, [full]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (refit.current && view) { refit.current = false; fit(); } }, [size]);
+  useWheelZoom(wrap, (e) => { const r = wrap.current!.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top); });
+
   const zoomAt = (factor: number, px: number, py: number) => setView((v) => {
     if (!v) return v;
     const k = Math.min(40, Math.max(0.005, v.k * factor));
@@ -273,9 +281,9 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
 
   return (
     <div className="card flush" style={{ position: 'relative' }}>
+      <FullscreenBackdrop full={full} onClose={() => setFull(false)} />
       <div
-        ref={wrap} style={{ position: 'relative', height: size.h, cursor: 'grab', overflow: 'hidden', borderRadius: 'var(--r-l)' }}
-        onWheel={(e) => { const r = wrap.current!.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top); }}
+        ref={wrap} className={`diagram ${full ? 'fullscreen' : ''}`} style={{ height: 'max(610px, calc(100vh - 200px))', backgroundImage: 'none' }}
         onPointerDown={(e) => { if ((e.target as Element).closest('button')) return; if (view) drag.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false }; wrap.current?.setPointerCapture(e.pointerId); }}
         onPointerMove={(e) => {
           const d = drag.current;
@@ -296,7 +304,8 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         <div className="diagram-tools">
           <button className="btn icon small" onClick={() => zoomAt(1.4, size.w / 2, size.h / 2)} aria-label="Vergrößern"><Plus /></button>
           <button className="btn icon small" onClick={() => zoomAt(1 / 1.4, size.w / 2, size.h / 2)} aria-label="Verkleinern"><Minus /></button>
-          <button className="btn icon small" onClick={fit} aria-label="Alles zeigen"><Maximize2 /></button>
+          <button className="btn icon small" onClick={fit} aria-label="Alles zeigen" title="Alles zeigen"><Scan /></button>
+          <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
         </div>
         {view && <ScaleBar k={view.k} />}
         {picked && (

@@ -4,9 +4,10 @@
  * Startlayout mit dagre; Knoten lassen sich verschieben, der Hintergrund zieht die Ansicht,
  * das Mausrad zoomt.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { FullscreenBackdrop, FullscreenButton, useFullscreen, useWheelZoom } from '../lib/viewport';
 import dagre from '@dagrejs/dagre';
-import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Scan, Minus, Plus, RotateCcw } from 'lucide-react';
 import { GD, buildingName, getLang, itemName, recipeName } from '../calc/gamedata';
 import { bestExtractor, type PlanResult } from '../calc/planner';
 import { fmt } from '../lib/format';
@@ -67,6 +68,12 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
 
+  const [full, setFull] = useFullscreen();
+  // Nach dem Umschalten der Großansicht neu einpassen
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { requestAnimationFrame(() => (full ? fit() : focusOutputs())); }, [full]);
+  useWheelZoom(box, (e) => { const r = box.current!.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top); });
+
   const zoom = (factor: number, cx?: number, cy?: number) => {
     const el = box.current;
     const v = viewRef.current;
@@ -102,18 +109,20 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
   const lang = getLang();
 
   return (
+    <>
+    <FullscreenBackdrop full={full} onClose={() => setFull(false)} />
     <div
-      className="diagram" ref={box}
-      onWheel={(e: WheelEvent) => { const r = box.current!.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top); }}
+      className={`diagram ${full ? 'fullscreen' : ''}`} ref={box}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       role="img" aria-label="Produktionsbaum. Die gleichen Angaben stehen in der Tabelle."
     >
       <div className="diagram-tools">
         <button className="btn icon small" onClick={() => zoom(1.2)} aria-label="Vergrößern"><Plus /></button>
         <button className="btn icon small" onClick={() => zoom(1 / 1.2)} aria-label="Verkleinern"><Minus /></button>
-        <button className="btn icon small" onClick={fit} aria-label="Alles zeigen" title="Alles zeigen"><Maximize2 /></button>
+        <button className="btn icon small" onClick={fit} aria-label="Alles zeigen" title="Alles zeigen"><Scan /></button>
         <button className="btn icon small" onClick={() => setPos(layout.pos)} aria-label="Anordnung zurücksetzen" title="Anordnung zurücksetzen"><RotateCcw /></button>
         <button className="btn small" onClick={focusOutputs}>Zu den Endprodukten</button>
+        <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
       </div>
       <svg width="100%" height="100%">
         <defs>
@@ -168,6 +177,7 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
         </g>
       </svg>
     </div>
+    </>
   );
 }
 

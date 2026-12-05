@@ -4,7 +4,8 @@
  * Klick auf ein Gebäude wählt seine Fabrik.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus } from 'lucide-react';
+import { FullscreenBackdrop, FullscreenButton, useFullscreen, useWheelZoom } from '../lib/viewport';
+import { Scan, Minus, Plus } from 'lucide-react';
 import type { Factory } from '../lib/factories';
 import type { Snapshot } from '../shared/snapshot';
 
@@ -39,7 +40,7 @@ export function FactoryMap({ snapshot, factories, selected, onSelect, height = 6
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: height }));
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
     const mo = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -129,19 +130,40 @@ export function FactoryMap({ snapshot, factories, selected, onSelect, height = 6
     onSelect(best);
   };
 
+  const [full, setFull] = useFullscreen();
+  // Nach dem Umschalten der Großansicht neu einpassen (Größe ändert sich)
+  const refit = useRef(false);
+  useEffect(() => { refit.current = true; }, [full]);
+  useEffect(() => {
+    if (!refit.current) return;
+    refit.current = false;
+    const f = factories.find((x) => x.key === selected);
+    if (f && f.machines.length + f.extractors.length > 0) {
+      const w = Math.max(80, f.bounds.maxX - f.bounds.minX) * 1.6;
+      const h = Math.max(80, f.bounds.maxY - f.bounds.minY) * 1.6;
+      const k = Math.min(size.w / w, size.h / h, 6);
+      setView({ k, x: size.w / 2 - f.center.x * k, y: size.h / 2 - f.center.y * k });
+    } else fit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size]);
+  useWheelZoom(wrap, (e) => {
+    setView((v) => {
+      if (!v) return v;
+      const rect = wrap.current!.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const k = Math.min(20, Math.max(0.02, v.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      return { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k };
+    });
+  });
+
   const labels = view ? factories.filter((f) => f.machines.length >= 8 || f.key === selected).slice(0, 24) : [];
 
   return (
+    <>
+    <FullscreenBackdrop full={full} onClose={() => setFull(false)} />
     <div
-      ref={wrap} className="diagram" style={{ height, backgroundImage: 'none' }}
-      onWheel={(e) => {
-        if (!view) return;
-        const rect = wrap.current!.getBoundingClientRect();
-        const px = e.clientX - rect.left;
-        const py = e.clientY - rect.top;
-        const k = Math.min(20, Math.max(0.02, view.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
-        setView({ k, x: px - ((px - view.x) * k) / view.k, y: py - ((py - view.y) * k) / view.k });
-      }}
+      ref={wrap} className={`diagram ${full ? 'fullscreen' : ''}`} style={{ height, backgroundImage: 'none' }}
       onPointerDown={(e) => { if ((e.target as Element).closest('button')) return; drag.current = { x: e.clientX, y: e.clientY, moved: false }; }}
       onPointerMove={(e) => {
         if (!drag.current || !view) return;
@@ -173,7 +195,8 @@ export function FactoryMap({ snapshot, factories, selected, onSelect, height = 6
       <div className="diagram-tools">
         <button className="btn icon small" onClick={() => setView((v) => v && { ...v, k: v.k * 1.25, x: size.w / 2 - (size.w / 2 - v.x) * 1.25, y: size.h / 2 - (size.h / 2 - v.y) * 1.25 })} aria-label="Vergrößern"><Plus /></button>
         <button className="btn icon small" onClick={() => setView((v) => v && { ...v, k: v.k / 1.25, x: size.w / 2 - (size.w / 2 - v.x) / 1.25, y: size.h / 2 - (size.h / 2 - v.y) / 1.25 })} aria-label="Verkleinern"><Minus /></button>
-        <button className="btn icon small" onClick={() => { onSelect(null); fit(); }} aria-label="Ganze Karte"><Maximize2 /></button>
+        <button className="btn icon small" onClick={() => { onSelect(null); fit(); }} aria-label="Ganze Karte" title="Ganze Karte"><Scan /></button>
+        <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
       </div>
       <div className="map-legend">
         <span><i style={{ background: 'var(--accent-edge)' }} />läuft</span>
@@ -183,5 +206,6 @@ export function FactoryMap({ snapshot, factories, selected, onSelect, height = 6
         <span><i style={{ background: 'var(--line)', borderRadius: 2 }} />Fundament</span>
       </div>
     </div>
+    </>
   );
 }
