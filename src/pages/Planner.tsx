@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Calculator, Copy, FileDown, Plus, Rocket, Save, Trash2, X } from 'lucide-react';
-import { GD, alternateRecipeIds, itemName, recipeName } from '../calc/gamedata';
+import { GD, alternateRecipeIds, defaultRecipeIds, itemName, recipeName } from '../calc/gamedata';
 import type { Objective, PlanFailure, PlanInput, PlanResult } from '../calc/planner';
 import { PHASES } from '../data/phases';
 import { PHASE5_IMPORT } from '../data/group';
 import { api, ApiError } from '../lib/api';
 import { dateTime, fmt } from '../lib/format';
-import { useLatestSnapshot, usePlans } from '../lib/hooks';
+import { useFactoryOverrides, useLatestSnapshot, usePlans } from '../lib/hooks';
+import { buildFactories } from '../lib/factories';
+import { EMPTY_OVERRIDES } from '../shared/factories';
 import { itemBalances } from '../lib/production';
 import { getSettings, needsLogin } from '../lib/settings';
 import { solveMany } from '../lib/solver-client';
@@ -166,6 +168,8 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
   const [useSurplus, setUseSurplus] = useState(false);
   const [showLocked, setShowLocked] = useState(false);
   const [result, setResult] = useState<PlanResult | PlanFailure | null>(null);
+  const { data: ovRes } = useFactoryOverrides();
+  const factories = useMemo(() => (snapshot ? buildFactories(snapshot, ovRes?.data ?? EMPTY_OVERRIDES) : []), [snapshot, ovRes]);
   const [alternates, setAlternates] = useState<AlternateTip[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -177,7 +181,9 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
   const effectiveInput = useMemo<PlanInput>(() => {
     const surplus = useSurplus ? balances.filter((b) => b.net > 0.01).map((b) => ({ item: b.item, rate: b.net })) : [];
     const manual = input.mode === 'maximize' ? input.inputs : [];
-    return { ...input, recipes: snapshotRecipes ? recipes : input.recipes, inputs: [...manual, ...surplus] };
+    const base = snapshotRecipes ? recipes : input.recipes;
+    const all = input.includeLockedStandard ? [...new Set([...base, ...defaultRecipeIds()])] : base;
+    return { ...input, recipes: all, inputs: [...manual, ...surplus] };
   }, [input, useSurplus, balances, recipes, snapshotRecipes]);
 
   const seq = useRef(0);
@@ -306,6 +312,7 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
             <Switch checked={input.useShards} onChange={(v) => updateInput({ useShards: v })}>Power Shards zum Übertakten nutzen</Switch>
             <Switch checked={showLocked} onChange={setShowLocked}>Gesperrte Alternativrezepte vorschlagen</Switch>
             <Switch checked={!!input.allowOreConversion} onChange={(v) => updateInput({ allowOreConversion: v })}>Erz-Umwandlung im Konverter erlauben</Switch>
+            <Switch checked={!!input.includeLockedStandard} onChange={(v) => updateInput({ includeLockedStandard: v })}>Noch gesperrte Standardrezepte erlauben (nächste Stufe)</Switch>
             <p className="muted" style={{ fontSize: 'var(--fs-caption)', margin: 0 }}>
               {snapshotRecipes
                 ? `Rechnet mit ${recipes.filter((r) => GD.recipes[r]?.alternate).length} freigeschalteten Alternativrezepten aus dem Spielstand.`
@@ -319,13 +326,14 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
       {!result ? (
         <div className="card"><p className="muted">Rechne …</p></div>
       ) : !result.ok ? (
-        <div className="card"><FailureView failure={result} /></div>
+        <div className="card"><FailureView failure={result} onAllowLocked={input.includeLockedStandard ? undefined : () => updateInput({ includeLockedStandard: true })} /></div>
       ) : (
         <div style={{ opacity: busy ? 0.6 : 1, transition: 'opacity 180ms' }}>
           <PlanResultView
             result={result} checklist={plan.checklist} onChecklist={onChecklist} alternates={showLocked ? alternates : null}
             objectiveLabel={OBJECTIVES.find((o) => o.value === input.objective)!.label}
             referencePowerMW={plan.origin === 'import:phase5' ? PHASE5_IMPORT.referencePowerMW : undefined}
+            snapshot={snapshot} factories={factories} planId={isSaved ? plan.id : undefined}
           />
         </div>
       )}
@@ -345,7 +353,7 @@ function TargetRow({ item, rate, onRate, onRemove }: { item: string; rate: numbe
   );
 }
 
-function FailureView({ failure }: { failure: PlanFailure }) {
+function FailureView({ failure, onAllowLocked }: { failure: PlanFailure; onAllowLocked?: () => void }) {
   if (failure.reason === 'empty') {
     return <Empty title="Was wollt ihr bauen?">Such oben ein Item aus und gib an, wie viel pro Minute rauskommen soll. Oder nimm die Vorlage „Nächste Aufzugphase“.</Empty>;
   }
@@ -358,6 +366,7 @@ function FailureView({ failure }: { failure: PlanFailure }) {
         {failure.lockedRecipes.length > 0 && (
           <p style={{ margin: 0 }}>Das würde helfen: {failure.lockedRecipes.slice(0, 6).map(recipeName).join(', ')}. Schaltet eins davon frei und synchronisiert danach den Spielstand.</p>
         )}
+        {onAllowLocked && <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={onAllowLocked}>Trotzdem planen, mit noch gesperrten Standardrezepten</button>}
       </div>
     );
   }

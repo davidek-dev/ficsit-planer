@@ -1,10 +1,12 @@
 import { NavLink, Outlet } from 'react-router';
-import { BookOpen, Calculator, LayoutGrid, Moon, RefreshCw, Settings, Sun, SunMoon } from 'lucide-react';
+import { BookOpen, Calculator, Factory, FlaskConical, LayoutGrid, Moon, RefreshCw, Settings, Sun, SunMoon } from 'lucide-react';
 import { updateSettings, useSettings, type ThemePref } from '../lib/settings';
 
 const NAV = [
   { to: '/', label: 'Übersicht', icon: LayoutGrid, end: true },
+  { to: '/fabriken', label: 'Fabriken', icon: Factory },
   { to: '/planer', label: 'Planer', icon: Calculator },
+  { to: '/rezepte', label: 'Rezeptbuch', icon: FlaskConical },
   { to: '/sync', label: 'Spielstand synchronisieren', icon: RefreshCw },
   { to: '/anleitung', label: 'Anleitung für den Host', icon: BookOpen },
 ];

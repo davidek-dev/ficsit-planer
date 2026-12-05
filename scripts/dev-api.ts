@@ -26,6 +26,7 @@ const fns: Fn[] = await Promise.all([
   import('../netlify/functions/snapshots.mts'),
   import('../netlify/functions/plans.mts'),
   import('../netlify/functions/auth.mts'),
+  import('../netlify/functions/factories.mts'),
 ]);
 
 /** Pfadmuster wie "/api/plans/:id" in einen Matcher übersetzen */

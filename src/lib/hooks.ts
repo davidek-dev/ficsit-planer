@@ -6,6 +6,9 @@ import { api } from './api';
 export const useLatestSnapshot = () =>
   useQuery({ queryKey: ['snapshot', 'latest'], queryFn: api.latestSnapshot, refetchInterval: 60_000, staleTime: 30_000 });
 
+/** Fabrik-Angaben der Gruppe inkl. ETag für sicheres Speichern */
+export const useFactoryOverrides = () => useQuery({ queryKey: ['factories'], queryFn: api.factories, refetchInterval: 120_000 });
+
 export const usePlans = () => useQuery({ queryKey: ['plans'], queryFn: api.plans, refetchInterval: 120_000 });
 
 /** Löst alle 30 Sekunden ein Re-Render aus, damit "vor X Min." aktuell bleibt */

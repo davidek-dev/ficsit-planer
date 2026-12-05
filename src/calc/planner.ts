@@ -32,6 +32,8 @@ export interface PlanInput {
   useShards: boolean;
   /** Erz-Umwandlung im Konverter erlauben (z. B. Bauxit aus Kupfererz) */
   allowOreConversion?: boolean;
+  /** Auch noch nicht freigeschaltete Standardrezepte nutzen (für Pläne der nächsten Stufe) */
+  includeLockedStandard?: boolean;
 }
 
 export interface LpSolution {

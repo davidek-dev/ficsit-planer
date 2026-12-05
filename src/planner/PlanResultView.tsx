@@ -12,12 +12,18 @@ import { PLAYERS } from '../lib/settings';
 import { Empty, ItemCell, ItemIcon, Rate } from '../components/ui';
 import type { ChecklistEntry } from '../shared/plan';
 import { Diagram } from './Diagram';
+import { PlanVsActual } from './PlanVsActual';
+import type { Factory } from '../lib/factories';
+import type { Snapshot } from '../shared/snapshot';
 
-type Tab = 'diagram' | 'table' | 'raw' | 'byproducts' | 'materials' | 'checklist';
+type Tab = 'diagram' | 'table' | 'raw' | 'byproducts' | 'materials' | 'checklist' | 'compare';
 
 export interface AlternateTip { recipe: string; gain: number }
 
-export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW }: {
+export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId }: {
+  snapshot: Snapshot | null;
+  factories: Factory[];
+  planId?: string;
   result: PlanResult;
   checklist: Record<string, ChecklistEntry>;
   onChecklist: (recipe: string, entry: ChecklistEntry) => void;
@@ -35,6 +41,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
     { id: 'byproducts', label: 'Nebenprodukte', count: result.byproducts.length },
     { id: 'materials', label: 'Baumaterial' },
     { id: 'checklist', label: 'Bau-Checkliste', count: result.lines.length },
+    { id: 'compare', label: 'Plan vs. Ist' },
   ];
 
   return (
@@ -96,6 +103,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
         </div>
 
         {tab === 'diagram' && <Diagram result={result} />}
+        {tab === 'compare' && <PlanVsActual result={result} snapshot={snapshot} factories={factories} planId={planId} />}
 
         {tab === 'table' && (
           <div className="table-wrap"><table className="table">

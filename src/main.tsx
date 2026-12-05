@@ -12,6 +12,8 @@ import { SyncPage } from './pages/Sync';
 import { HostGuide } from './pages/HostGuide';
 import { SettingsPage } from './pages/Settings';
 import { NotFound } from './pages/NotFound';
+import { FactoriesPage } from './pages/Factories';
+import { RecipeBook } from './pages/RecipeBook';
 
 applyTheme();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
@@ -26,6 +28,8 @@ const router = createBrowserRouter([
       { index: true, element: <Overview /> },
       { path: 'planer', element: <PlannerPage /> },
       { path: 'planer/:id', element: <PlannerPage /> },
+      { path: 'fabriken', element: <FactoriesPage /> },
+      { path: 'rezepte', element: <RecipeBook /> },
       { path: 'sync', element: <SyncPage /> },
       { path: 'anleitung', element: <HostGuide /> },
       { path: 'einstellungen', element: <SettingsPage /> },

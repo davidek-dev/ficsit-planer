@@ -5,6 +5,7 @@
 import { getSettings } from './settings';
 import type { Snapshot, SnapshotMeta } from '../shared/snapshot';
 import type { PlanMeta, SavedPlan } from '../shared/plan';
+import type { FactoryOverrides } from '../shared/factories';
 
 export class ApiError extends Error {
   status: number;
@@ -66,5 +67,8 @@ export const api = {
   savePlan: (p: SavedPlan, etag?: string | null) =>
     request<SavedPlan>(`/api/plans/${p.id}`, { method: 'PUT', body: JSON.stringify(p), headers: etag ? { 'if-match': etag } : {} }, true),
   deletePlan: (id: string) => request<{ ok: true }>(`/api/plans/${id}`, { method: 'DELETE' }, true),
+  factories: () => request<FactoryOverrides>('/api/factories'),
+  saveFactories: (o: FactoryOverrides, etag?: string | null) =>
+    request<FactoryOverrides>('/api/factories', { method: 'PUT', body: JSON.stringify(o), headers: etag ? { 'if-match': etag } : {} }, true),
   checkPassword: () => request<{ ok: true }>('/api/auth', { method: 'POST', body: '{}' }, true),
 };

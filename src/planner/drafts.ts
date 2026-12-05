@@ -51,6 +51,7 @@ export function elevatorPlan(recipes: string[], createdBy: string, snapshot: Sna
   const plan = emptyPlan(recipes, createdBy);
   plan.name = `Weltraumaufzug Phase ${phase.phase} – ${phase.name.de}`;
   plan.origin = `elevator:${phase.phase}:${hours}`;
+  plan.input.includeLockedStandard = true;
   plan.input.targets = parts.filter((p) => p.remaining > 0).map((p) => ({ item: p.item, rate: roundRate(p.remaining / (hours * 60)) }));
   return plan;
 }
@@ -60,6 +61,7 @@ export function phase5ImportPlan(createdBy: string): SavedPlan {
   plan.name = PHASE5_IMPORT.name;
   plan.note = PHASE5_IMPORT.note;
   plan.origin = 'import:phase5';
+  plan.input.includeLockedStandard = true;
   plan.input.targets = PHASE5_IMPORT.targets.map((t) => ({ ...t }));
   return plan;
 }
