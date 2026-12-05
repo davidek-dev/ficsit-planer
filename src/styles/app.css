@@ -266,3 +266,14 @@ a { color: inherit; }
 .factory-row.on td { background: var(--accent-soft); }
 .util { display: inline-flex; align-items: center; gap: var(--s-2); }
 .util .bar { width: 89px; }
+.kanban-col { background: var(--surface); border-radius: var(--r-l); padding: var(--s-4) var(--s-3); min-height: 377px; border: 2px dashed transparent; transition: border-color var(--dur); }
+[data-theme='dark'] .kanban-col { border-color: var(--line); border-style: solid; border-width: 1px; }
+.kanban-col.over { border-color: var(--accent-edge); border-style: dashed; border-width: 2px; }
+.kanban-card { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-m); padding: var(--s-3); cursor: grab; transition: box-shadow var(--dur), transform var(--dur); }
+.kanban-card:hover { box-shadow: var(--shadow-pop); }
+.kanban-card:active { cursor: grabbing; transform: scale(0.99); }
+.kanban-empty { border: 1.5px dashed var(--line-strong); border-radius: var(--r-m); padding: var(--s-4); text-align: center; color: var(--text-muted); font-size: var(--fs-caption); }
+.kanban-group { display: flex; flex-direction: column; gap: var(--s-2); }
+.kanban-group-head { display: flex; align-items: center; gap: var(--s-2); width: 100%; padding: var(--s-2) var(--s-2); border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-caption); font-weight: 500; cursor: pointer; border-radius: var(--r-s); }
+.kanban-group-head:hover { background: var(--surface-2); }
+.kanban-group-head:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 2px; }

@@ -13,6 +13,7 @@ import { getSettings, needsLogin } from '../lib/settings';
 import { PasswordDialog } from '../components/PasswordDialog';
 import { Freshness, Notice } from '../components/ui';
 import type { Snapshot } from '../shared/snapshot';
+import type { MapData } from '../shared/map';
 
 type State =
   | { kind: 'idle' }
@@ -67,7 +68,7 @@ export function SyncPage() {
     setState({ kind: 'working', progress: 0, step: 'Spielstand wird gelesen', file: file.name });
     const worker = new Worker(new URL('../workers/save.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = async (e: MessageEvent) => {
-      const msg = e.data as { type: string; value?: number; step?: string; snapshot?: Snapshot; message?: string };
+      const msg = e.data as { type: string; value?: number; step?: string; snapshot?: Snapshot; map?: MapData; message?: string };
       if (msg.type === 'progress') setState({ kind: 'working', progress: msg.value!, step: msg.step!, file: file.name });
       if (msg.type === 'error') {
         worker.terminate();
@@ -78,7 +79,7 @@ export function SyncPage() {
         worker.terminate();
         setState({ kind: 'working', progress: 0.96, step: 'Wird hochgeladen', file: file.name });
         try {
-          await api.uploadSnapshot(msg.snapshot!);
+          await api.uploadSnapshot({ ...msg.snapshot!, map: msg.map } as Snapshot);
           await qc.invalidateQueries({ queryKey: ['snapshot'] });
           setState({ kind: 'done', snapshot: msg.snapshot! });
         } catch (err) {

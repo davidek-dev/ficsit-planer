@@ -1,6 +1,6 @@
 /**
  * Ergebnis eines Plans: Kennzahlen, Diagramm, Tabelle, Rohstoffe, Nebenprodukte,
- * Baumaterial und Bau-Checkliste.
+ * Baumaterial und Aufgaben.
  */
 import { useState } from 'react';
 import { Boxes, Gem, Plug, Sparkles, Wrench } from 'lucide-react';
@@ -13,6 +13,7 @@ import { Empty, ItemCell, ItemIcon, Rate } from '../components/ui';
 import type { ChecklistEntry } from '../shared/plan';
 import { Diagram } from './Diagram';
 import { PlanVsActual } from './PlanVsActual';
+import { PlanTasks } from './PlanTasks';
 import type { Factory } from '../lib/factories';
 import type { Snapshot } from '../shared/snapshot';
 
@@ -41,7 +42,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
     { id: 'raw', label: 'Rohstoffe', count: result.raw.length },
     { id: 'byproducts', label: 'Nebenprodukte', count: result.byproducts.length },
     { id: 'materials', label: 'Baumaterial' },
-    { id: 'checklist', label: 'Bau-Checkliste', count: result.lines.length },
+    { id: 'checklist', label: 'Aufgaben', ...(planId ? {} : { count: result.lines.length }) },
     { id: 'compare', label: 'Plan vs. Ist' },
   ];
 
@@ -190,7 +191,9 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
           </div>
         )}
 
-        {tab === 'checklist' && (
+        {tab === 'checklist' && planId && <PlanTasks planId={planId} result={result} checklist={checklist} />}
+        {tab === 'checklist' && !planId && <p className="muted">Speichere den Plan, dann kannst du daraus Aufgaben fürs Board anlegen. Bis dahin hilft die einfache Liste:</p>}
+        {tab === 'checklist' && !planId && (
           <div className="table-wrap"><table className="table">
             <thead><tr><th style={{ width: 55 }}>Fertig</th><th>Was</th><th>Gebäude</th><th style={{ width: 200 }}>Wer baut das?</th></tr></thead>
             <tbody>

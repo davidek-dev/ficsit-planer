@@ -13,7 +13,7 @@ export const json = (data: unknown, init: ResponseInit = {}) =>
 /** Fehlertexte sind für Menschen gedacht und werden in der App direkt angezeigt. */
 export const fail = (status: number, message: string) => json({ error: message }, { status });
 
-export const store = (name: 'snapshots' | 'plans' | 'factories'): Store => getStore({ name, consistency: 'strong' });
+export const store = (name: 'snapshots' | 'plans' | 'factories' | 'board'): Store => getStore({ name, consistency: 'strong' });
 
 const hash = (s: string) => createHash('sha256').update(s, 'utf8').digest();
 

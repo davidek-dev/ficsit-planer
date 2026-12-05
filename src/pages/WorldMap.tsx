@@ -1,0 +1,336 @@
+/**
+ * Weltkarte von oben: Fundamente, Wände, Dächer, Gebäude, Förderbänder, Rohre, Schienen,
+ * Stromleitungen und der Zustand der Maschinen. Ebenen lassen sich ein- und ausblenden.
+ *
+ * Hintergrund: Liegt eine Kartengrafik unter public/map/map.jpg, wird sie passend unterlegt
+ * (Bereich siehe MAP_IMAGE_BOUNDS, README). Ohne Grafik bleibt der Hintergrund schlicht.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Map as MapIcon, Maximize2, Minus, Plus } from 'lucide-react';
+import { buildingName, recipeName } from '../calc/gamedata';
+import { api } from '../lib/api';
+import { buildFactories } from '../lib/factories';
+import { fmt, fmtPct } from '../lib/format';
+import { useFactoryOverrides, useLatestSnapshot } from '../lib/hooks';
+import { Empty, Freshness, Notice } from '../components/ui';
+import { EMPTY_OVERRIDES } from '../shared/factories';
+import { MAP_IMAGE_BOUNDS, type MapData, type MapLayer } from '../shared/map';
+import type { Machine } from '../shared/snapshot';
+import type { Factory } from '../lib/factories';
+import nodeData from '../data/resource-nodes.json';
+
+
+type LayerKey = MapLayer | 'belt' | 'pipe' | 'rail' | 'power' | 'hyper' | 'status' | 'nodes' | 'labels';
+const LAYERS: { key: LayerKey; label: string; on: boolean }[] = [
+  { key: 'foundation', label: 'Fundamente', on: true },
+  { key: 'wall', label: 'Wände', on: true },
+  { key: 'roof', label: 'Dächer', on: false },
+  { key: 'belt', label: 'Förderbänder', on: true },
+  { key: 'pipe', label: 'Rohre', on: true },
+  { key: 'production', label: 'Produktion', on: true },
+  { key: 'extraction', label: 'Abbau', on: true },
+  { key: 'power', label: 'Strom-Gebäude', on: true },
+  { key: 'logistics', label: 'Logistik', on: true },
+  { key: 'special', label: 'Sonstiges', on: true },
+  { key: 'rail', label: 'Schienen', on: true },
+  { key: 'hyper', label: 'Hypertubes', on: true },
+  { key: 'status', label: 'Maschinenstatus', on: true },
+  { key: 'nodes', label: 'Ressourcen-Nodes', on: false },
+  { key: 'labels', label: 'Fabriknamen', on: true },
+];
+const LINE_LAYERS = ['belt', 'pipe', 'rail', 'power', 'hyper'] as const;
+
+const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+export function WorldMap() {
+  const { data: snapshot } = useLatestSnapshot();
+  const { data: ovRes } = useFactoryOverrides();
+  const { data: map, isLoading, error } = useQuery({ queryKey: ['map', snapshot?.id], queryFn: api.latestMap, enabled: !!snapshot, staleTime: Infinity });
+  const factories = useMemo(() => (snapshot ? buildFactories(snapshot, ovRes?.data ?? EMPTY_OVERRIDES) : []), [snapshot, ovRes]);
+  const [layers, setLayers] = useState<Record<string, boolean>>(() => ({ ...Object.fromEntries(LAYERS.map((l) => [l.key, l.on])), powerlines: false }));
+
+  return (
+    <div className="page" style={{ maxWidth: 'none' }}>
+      <header className="page-head">
+        <div>
+          <h1 className="title">Karte <span className="chip-inline lime" aria-hidden="true"><MapIcon /></span></h1>
+          <p className="subtitle">Alles, was ihr gebaut habt. Ziehen verschiebt, Mausrad zoomt, Klick auf eine Maschine zeigt Details.</p>
+        </div>
+        <div className="head-actions"><Freshness snapshot={snapshot} /></div>
+      </header>
+      <div className="pills" aria-label="Ebenen">
+        {LAYERS.map((l) => (
+          <button key={l.key} className={`pill ${layers[l.key] ? 'on' : ''}`} aria-pressed={layers[l.key]} onClick={() => setLayers((s) => ({ ...s, [l.key]: !s[l.key] }))}>{l.label}</button>
+        ))}
+        <button className={`pill ${layers.powerlines ? 'on' : ''}`} aria-pressed={layers.powerlines} onClick={() => setLayers((s) => ({ ...s, powerlines: !s.powerlines }))}>Stromleitungen</button>
+      </div>
+      {!snapshot ? (
+        <div className="card"><Empty title="Noch kein Spielstand da" action={<Link to="/sync" className="btn primary">Spielstand synchronisieren</Link>} /></div>
+      ) : isLoading ? (
+        <div className="card"><p className="muted">Lade die Karte …</p></div>
+      ) : error || !map ? (
+        <Notice kind="warn">{(error as Error)?.message ?? 'Keine Kartendaten.'} Die Karte gibt es ab dem nächsten Sync.</Notice>
+      ) : (
+        <MapCanvas map={map} machines={snapshot.machines} factories={factories} layers={layers} />
+      )}
+    </div>
+  );
+}
+
+interface Built { paths: Partial<Record<LayerKey | 'powerlines', Path2D>>; bounds: { minX: number; minY: number; maxX: number; maxY: number } }
+
+function buildPaths(map: MapData): Built {
+  const paths: Built['paths'] = {};
+  const path = (k: LayerKey | 'powerlines') => (paths[k] ??= new Path2D());
+  let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+  const s = map.shapes;
+  for (let i = 0; i < s.length; i += 4) {
+    const kind = map.kinds[s[i]];
+    const x = s[i + 1]; const y = s[i + 2]; const a = (s[i + 3] * Math.PI) / 180;
+    const hw = (kind.w * 10) / 2; const hh = (kind.h * 10) / 2;
+    const c = Math.cos(a); const sn = Math.sin(a);
+    const p = path(kind.layer);
+    p.moveTo(x + -hw * c - -hh * sn, y + -hw * sn + -hh * c);
+    p.lineTo(x + hw * c - -hh * sn, y + hw * sn + -hh * c);
+    p.lineTo(x + hw * c - hh * sn, y + hw * sn + hh * c);
+    p.lineTo(x + -hw * c - hh * sn, y + -hw * sn + hh * c);
+    p.closePath();
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  for (const layer of LINE_LAYERS) {
+    const p = path(layer === 'power' ? 'powerlines' : layer);
+    for (const pts of map.lines[layer]) {
+      p.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) p.lineTo(pts[i], pts[i + 1]);
+    }
+  }
+  return { paths, bounds: { minX: minX - 500, minY: minY - 500, maxX: maxX + 500, maxY: maxY + 500 } };
+}
+
+/** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm) */
+const NODES = (nodeData as unknown as { nodes: [string, string, number, number][] }).nodes.map(([item, purity, lng, lat]) => ({
+  item, purity, x: ((lng - 71.41522) * 5859.37) / 10, y: (-(lat + 80) * 5859.37) / 10,
+}));
+
+function MapCanvas({ map, machines, factories, layers }: { map: MapData; machines: Machine[]; factories: Factory[]; layers: Record<string, boolean> }) {
+  const factoryOf = (id: string) => factories.find((f) => f.machines.some((m) => m.id === id))?.name ?? '';
+  const wrap = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const built = useMemo(() => buildPaths(map), [map]);
+  const [size, setSize] = useState({ w: 1200, h: 760 });
+  const [view, setView] = useState<{ x: number; y: number; k: number } | null>(null);
+  const drag = useRef<{ sx: number; sy: number; vx: number; vy: number; moved: boolean } | null>(null);
+  const [picked, setPicked] = useState<Machine | null>(null);
+  const [bg, setBg] = useState<HTMLImageElement | null>(null);
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme);
+
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => setBg(img);
+    img.src = '/map/map.jpg';
+    const el = wrap.current!;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: Math.max(610, window.innerHeight - 200) }));
+    ro.observe(el);
+    const mo = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, []);
+
+  const fit = () => {
+    const b = built.bounds;
+    const k = Math.min(size.w / (b.maxX - b.minX), size.h / (b.maxY - b.minY));
+    setView({ k, x: (size.w - (b.maxX - b.minX) * k) / 2 - b.minX * k, y: (size.h - (b.maxY - b.minY) * k) / 2 - b.minY * k });
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!view) fit(); }, [size, built]);
+
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !view) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = size.w * dpr;
+    c.height = size.h * dpr;
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = css('--surface-sunken');
+    ctx.fillRect(0, 0, size.w, size.h);
+    ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
+    if (bg) {
+      const B = MAP_IMAGE_BOUNDS;
+      ctx.globalAlpha = 0.55;
+      ctx.drawImage(bg, B.minX / 10, B.minY / 10, (B.maxX - B.minX) / 10, (B.maxY - B.minY) / 10);
+      ctx.globalAlpha = 1;
+    }
+    const px = 1 / view.k; // 1 Bildschirmpixel in Weltkoordinaten
+    const fill = (k: LayerKey, color: string, alpha = 1, stroke?: string) => {
+      const p = built.paths[k];
+      if (!p || !layers[k]) return;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.fill(p);
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = px; ctx.stroke(p); }
+      ctx.globalAlpha = 1;
+    };
+    const line = (k: LayerKey | 'powerlines', color: string, width: number, dash?: number[]) => {
+      const p = built.paths[k];
+      if (!p || !layers[k]) return;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(width, px);
+      ctx.setLineDash(dash ? dash.map((d) => d * px) : []);
+      ctx.stroke(p);
+      ctx.setLineDash([]);
+    };
+    fill('foundation', css('--line-strong'), 0.45);
+    fill('wall', css('--text-muted'), 0.8);
+    line('rail', css('--text'), 12);
+    line('belt', css('--line-strong'), 10);
+    line('pipe', css('--plan-ink'), 8);
+    line('hyper', css('--accent-edge'), 8, [6, 4]);
+    fill('logistics', css('--line-strong'), 1);
+    fill('special', css('--plan-ink'), 0.9);
+    fill('power', css('--warn-ink'), 0.85);
+    fill('extraction', css('--text'), 0.9);
+    fill('production', css('--surface-2'), 1, css('--text'));
+    fill('roof', css('--line-strong'), 0.35);
+    line('powerlines', css('--warn-ink'), 2);
+    if (layers.nodes) {
+      const ring: Record<string, string> = { impure: css('--danger-ink'), normal: css('--warn-ink'), pure: css('--accent-edge') };
+      const r = Math.max(60, 3 * px);
+      ctx.lineWidth = 1.5 * px;
+      ctx.globalAlpha = 0.7;
+      for (const n of NODES) {
+        ctx.strokeStyle = ring[n.purity] ?? css('--text-muted');
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (layers.status) {
+      const colors: Record<string, string> = { running: css('--accent-edge'), missingInput: css('--warn-ink'), outputFull: css('--line-strong'), unknown: css('--line-strong') };
+      const r = Math.max(20, 4 * px);
+      for (const m of machines) {
+        ctx.fillStyle = colors[m.status] ?? css('--danger-ink');
+        ctx.beginPath();
+        ctx.arc(m.pos.x * 10, m.pos.y * 10, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (picked) {
+      ctx.strokeStyle = css('--accent-edge');
+      ctx.lineWidth = 3 * px;
+      ctx.beginPath();
+      ctx.arc(picked.pos.x * 10, picked.pos.y * 10, Math.max(80, 14 * px), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (layers.labels) {
+      // Beschriftung in Bildschirmkoordinaten, damit sie beim Zoomen gleich groß bleibt
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.font = '500 12px "Geist Variable", system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      const placed: { x: number; y: number; w: number }[] = [];
+      for (const f of [...factories].filter((f) => f.machines.length > 0).sort((a, b) => b.machines.length - a.machines.length)) {
+        const sx = f.center.x * 10 * view.k + view.x;
+        const sy = (f.bounds.minY * 10) * view.k + view.y - 14;
+        const w = ctx.measureText(f.name).width + 16;
+        if (sx < -w || sx > size.w + w || sy < 0 || sy > size.h) continue;
+        if (placed.some((p) => Math.abs(p.x - sx) < (p.w + w) / 2 && Math.abs(p.y - sy) < 24)) continue;
+        placed.push({ x: sx, y: sy, w });
+        ctx.fillStyle = css('--surface-2');
+        ctx.strokeStyle = css('--line-strong');
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(sx - w / 2, sy - 11, w, 22, 11);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = css('--text');
+        ctx.textAlign = 'center';
+        ctx.fillText(f.name, sx, sy);
+      }
+    }
+  }, [built, view, size, layers, machines, factories, picked, bg, theme]);
+
+  const pick = (sx: number, sy: number) => {
+    if (!view) return;
+    const wx = (sx - view.x) / view.k;
+    const wy = (sy - view.y) / view.k;
+    let best: Machine | null = null;
+    let bd = (18 / view.k) ** 2;
+    for (const m of machines) {
+      const d = (m.pos.x * 10 - wx) ** 2 + (m.pos.y * 10 - wy) ** 2;
+      if (d < bd) { bd = d; best = m; }
+    }
+    setPicked(best);
+  };
+
+  const zoomAt = (factor: number, px: number, py: number) => setView((v) => {
+    if (!v) return v;
+    const k = Math.min(40, Math.max(0.005, v.k * factor));
+    return { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k };
+  });
+
+  return (
+    <div className="card flush" style={{ position: 'relative' }}>
+      <div
+        ref={wrap} style={{ position: 'relative', height: size.h, cursor: 'grab', overflow: 'hidden', borderRadius: 'var(--r-l)' }}
+        onWheel={(e) => { const r = wrap.current!.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top); }}
+        onPointerDown={(e) => { if ((e.target as Element).closest('button')) return; if (view) drag.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false }; wrap.current?.setPointerCapture(e.pointerId); }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          const dx = e.clientX - d.sx;
+          const dy = e.clientY - d.sy;
+          if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+          if (d.moved) setView((v) => (v ? { ...v, x: d.vx + dx, y: d.vy + dy } : v));
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          drag.current = null;
+          if (d && !d.moved) { const r = wrap.current!.getBoundingClientRect(); pick(e.clientX - r.left, e.clientY - r.top); }
+        }}
+        role="img" aria-label="Karte aller Bauten von oben"
+      >
+        <canvas ref={canvas} style={{ width: size.w, height: size.h, display: 'block' }} />
+        <div className="diagram-tools">
+          <button className="btn icon small" onClick={() => zoomAt(1.4, size.w / 2, size.h / 2)} aria-label="Vergrößern"><Plus /></button>
+          <button className="btn icon small" onClick={() => zoomAt(1 / 1.4, size.w / 2, size.h / 2)} aria-label="Verkleinern"><Minus /></button>
+          <button className="btn icon small" onClick={fit} aria-label="Alles zeigen"><Maximize2 /></button>
+        </div>
+        {view && <ScaleBar k={view.k} />}
+        {picked && (
+          <div className="card" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} style={{ position: 'absolute', left: 'var(--s-3)', top: 'var(--s-3)', padding: 'var(--s-4)', width: 300, boxShadow: 'var(--shadow-pop)', cursor: 'default' }}>
+            <div style={{ fontWeight: 500 }}>{buildingName(picked.building)}</div>
+            <div className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{factoryOf(picked.id)}</div>
+            <hr className="hr" style={{ margin: 'var(--s-2) 0' }} />
+            <div style={{ fontSize: 'var(--fs-caption)', gap: 6 }} className="stack">
+              <span>{picked.recipe ? recipeName(picked.recipe) : 'Kein Rezept'}</span>
+              <span className="num">Takt {fmt(picked.clock * 100, 2)} % · Auslastung {picked.productivity !== undefined ? fmtPct(picked.productivity) : '–'}</span>
+              {picked.sloops > 0 && <span>{picked.sloops} Somersloops</span>}
+              {picked.shards > 0 && <span>{picked.shards} Power Shards</span>}
+              <span className={`badge ${picked.status === 'running' ? 'ok' : picked.status === 'missingInput' ? 'warn' : 'neutral'}`} style={{ alignSelf: 'flex-start' }}>
+                {{ running: 'läuft', missingInput: 'Input fehlt', outputFull: 'Ausgang voll', paused: 'pausiert', noRecipe: 'kein Rezept', noPower: 'kein Strom', unknown: 'unbekannt' }[picked.status]}
+              </span>
+              {<span className="muted">x {fmt(picked.pos.x, 0)} · y {fmt(picked.pos.y, 0)} · Höhe {fmt(picked.pos.z, 0)} m</span>}
+            </div>
+            <button className="btn small ghost" style={{ marginTop: 'var(--s-2)' }} onClick={() => setPicked(null)}>Schließen</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Maßstab unten links: runde Meterzahl, die etwa 100–200 Pixel breit ist */
+function ScaleBar({ k }: { k: number }) {
+  const pxPerM = k * 10;
+  const steps = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
+  const m = steps.find((s) => s * pxPerM >= 89) ?? 5000;
+  return (
+    <div className="map-legend" style={{ gap: 'var(--s-2)' }}>
+      <span style={{ display: 'inline-block', width: m * pxPerM, height: 4, background: 'var(--text)', borderRadius: 2 }} />
+      <span className="num">{m >= 1000 ? `${m / 1000} km` : `${m} m`}</span>
+    </div>
+  );
+}

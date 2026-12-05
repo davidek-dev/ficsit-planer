@@ -114,6 +114,11 @@ Die Seite "Anleitung für den Host" zeigt Platzhalter. Bildschirmfotos als `publ
 
 ---
 
+## Karte und Aufgaben
+
+- **Karte** (`/karte`): Beim Sync wird zusätzlich eine kompakte Geometrie aller Bauten erzeugt (Fundamente, Wände, Dächer, Gebäude, Bänder, Rohre, Schienen, Stromleitungen, Hypertubes; ca. 350 KB komprimiert) und als `map/<id>` neben dem Snapshot gespeichert. Die .sav verlässt den Browser weiterhin nicht. Wer eine Kartengrafik unterlegen will, legt sie als `public/map/map.jpg` ab; sie wird auf den Bereich `MAP_IMAGE_BOUNDS` in `src/shared/map.ts` gespannt (X −324698,832 bis 425301,832, Y −375000 bis 375000 cm).
+- **Aufgaben** (`/aufgaben`): Kanban mit Offen, In Arbeit, Fertig. Jeder gespeicherte Plan ist ein Epic; im Planer erzeugt der Tab „Aufgaben“ eine Karte je Rezeptzeile plus Rohstoffe und Strom. Der Meilenstein (Aufzugphase) wird aus den Zielen des Plans abgeleitet. Gespeichert im Blob-Store `board`, Schreiben braucht das Gruppenpasswort.
+
 ## Aufbau
 
 ```

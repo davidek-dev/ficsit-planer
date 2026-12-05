@@ -5,6 +5,7 @@
  */
 import { Parser } from '@etothepii/satisfactory-file-parser';
 import { extractSnapshot } from '../save/extract';
+import { extractMap } from '../save/geometry';
 
 self.onmessage = async (e: MessageEvent<{ file: File; uploadedBy: string }>) => {
   const { file, uploadedBy } = e.data;
@@ -17,7 +18,8 @@ self.onmessage = async (e: MessageEvent<{ file: File; uploadedBy: string }>) => 
     });
     self.postMessage({ type: 'progress', value: 0.92, step: 'Fabriken werden zusammengefasst' });
     const snapshot = extractSnapshot(save, { fileName: file.name, uploadedBy });
-    self.postMessage({ type: 'done', snapshot });
+    const map = extractMap(save);
+    self.postMessage({ type: 'done', snapshot, map });
   } catch (err) {
     self.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) });
   }

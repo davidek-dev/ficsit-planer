@@ -6,6 +6,8 @@ import { getSettings } from './settings';
 import type { Snapshot, SnapshotMeta } from '../shared/snapshot';
 import type { PlanMeta, SavedPlan } from '../shared/plan';
 import type { FactoryOverrides } from '../shared/factories';
+import type { MapData } from '../shared/map';
+import type { Board } from '../shared/board';
 
 export class ApiError extends Error {
   status: number;
@@ -58,6 +60,7 @@ export const api = {
       throw e;
     }
   },
+  latestMap: () => request<MapData>('/api/snapshots/latest/map').then((r) => r.data),
   snapshots: () => request<SnapshotMeta[]>('/api/snapshots').then((r) => r.data),
   snapshot: (id: string) => request<Snapshot>(`/api/snapshots/${id}`).then((r) => r.data),
   uploadSnapshot: (s: Snapshot) =>
@@ -70,5 +73,8 @@ export const api = {
   factories: () => request<FactoryOverrides>('/api/factories'),
   saveFactories: (o: FactoryOverrides, etag?: string | null) =>
     request<FactoryOverrides>('/api/factories', { method: 'PUT', body: JSON.stringify(o), headers: etag ? { 'if-match': etag } : {} }, true),
+  board: () => request<Board>('/api/board'),
+  saveBoard: (b: Board, etag?: string | null) =>
+    request<Board>('/api/board', { method: 'PUT', body: JSON.stringify(b), headers: etag ? { 'if-match': etag } : {} }, true),
   checkPassword: () => request<{ ok: true }>('/api/auth', { method: 'POST', body: '{}' }, true),
 };

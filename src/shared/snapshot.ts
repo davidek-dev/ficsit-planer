@@ -108,6 +108,8 @@ export interface SnapshotMeta {
   fileName: string;
   savedAt: string | null;
   machines: number;
+  /** Zu diesem Stand gibt es Kartendaten */
+  hasMap?: boolean;
 }
 
 export const metaOf = (s: Snapshot): SnapshotMeta => ({
