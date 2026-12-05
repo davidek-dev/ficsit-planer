@@ -33,10 +33,13 @@ export interface Extractor {
   id: string;
   building: string;
   item: string | null;
-  purity: Purity | null;
+  purity: Purity;
+  /** false, wenn die Reinheit nicht bekannt ist und "normal" angenommen wurde */
+  purityKnown: boolean;
   clock: number;
   shards: number;
   status: MachineStatus;
+  productivity?: number;
   circuit?: number;
   pos: Pos;
 }
@@ -54,7 +57,7 @@ export interface Generator {
 
 export interface Circuit {
   id: number;
-  /** MW, aus Gebäuden berechnet */
+  /** MW, aus Gebäuden berechnet: maximale Leistung der Generatoren (Kapazität) */
   production: number;
   consumption: number;
   /** Batterien und maximale Kapazität */

@@ -1,7 +1,7 @@
 /**
  * Leitet aus einem Snapshot Produktion, Verbrauch und Bestand pro Item ab.
- * Grundlage sind die Nennraten der Rezepte × Taktrate × Somersloop-Verstärkung.
- * Stehende oder pausierte Maschinen zählen nicht mit.
+ * Grundlage: Nennrate des Rezepts × Taktrate × Somersloop-Verstärkung × Produktivität
+ * der letzten 5 Minuten (aus dem Spielstand). Pausierte Maschinen zählen nicht.
  */
 import { GD, perMinute } from '../calc/gamedata';
 import { PURITY_FACTOR } from '../data/resources';
@@ -39,19 +39,23 @@ export function itemBalances(s: Snapshot): ItemBalance[] {
   for (const m of s.machines) {
     if (!ACTIVE.has(m.status)) continue;
     const f = machineFlows(m);
-    for (const i of f.inputs) get(i.item).consumed += i.rate;
-    for (const o of f.outputs) get(o.item).produced += o.rate;
+    const p = m.productivity ?? 1;
+    for (const i of f.inputs) get(i.item).consumed += i.rate * p;
+    for (const o of f.outputs) get(o.item).produced += o.rate * p;
   }
   for (const e of s.extractors) {
     if (!e.item || !ACTIVE.has(e.status)) continue;
     const per = GD.buildings[e.building]?.extractPerMin ?? 0;
-    get(e.item).produced += per * PURITY_FACTOR[e.purity ?? 'normal'] * e.clock;
+    get(e.item).produced += per * PURITY_FACTOR[e.purity ?? 'normal'] * e.clock * (e.productivity ?? 1);
   }
+  // Generatoren verbrennen nur so viel, wie das Netz gerade abnimmt: Brennstoff mit der Auslastung gewichten
+  const load = new Map(s.circuits.map((c) => [c.id, c.production > 0 ? Math.min(1, c.consumption / c.production) : 0]));
   for (const g of s.generators) {
     if (!g.fuel) continue;
+    const factor = g.circuit !== undefined ? load.get(g.circuit) ?? 1 : 1;
     const energy = GD.items[g.fuel]?.energy ?? 0; // MJ pro Stück, bei Flüssigkeiten pro Liter
     const isFluid = GD.items[g.fuel]?.form !== 'solid';
-    if (energy > 0 && g.power > 0) get(g.fuel).consumed += (g.power * 60) / (isFluid ? energy * 1000 : energy);
+    if (energy > 0 && g.power > 0) get(g.fuel).consumed += ((g.power * 60) / (isFluid ? energy * 1000 : energy)) * factor;
   }
   for (const st of s.storage) get(st.item).stock += st.amount;
   for (const b of map.values()) b.net = b.produced - b.consumed;

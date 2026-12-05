@@ -103,6 +103,11 @@ Danach geht alles über Pull Requests. Jeder Pull Request bekommt eine Deploy Pr
 
 Die Rohstoffgewichte für "Rohstoffe minimieren" stehen in `src/data/resources.ts`.
 
+**Reinheit der Rohstoff-Nodes:** Sie steht nicht im Spielstand. Die App gleicht die Position jeder Node mit
+`src/data/resource-nodes.json` ab (Knotenliste aus satisfactory-calculator.com, über
+[satisfactory-story](https://github.com/paul-freeman/satisfactory-story)). Neue Nodes aus 1.1/1.2 und Brunnen-Satelliten
+fehlen dort und werden als "normal" gerechnet; die Übersicht weist darauf hin.
+
 ## Bilder für die Host-Anleitung
 
 Die Seite "Anleitung für den Host" zeigt Platzhalter. Bildschirmfotos als `public/anleitung/schritt-1.png` bis `schritt-5.png` ablegen (16:9), committen, fertig.

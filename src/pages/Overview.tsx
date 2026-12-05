@@ -56,8 +56,9 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
   const elevator = useMemo(() => elevatorStatus(snapshot, balances), [snapshot, balances]);
   const power = useMemo(() => powerSummary(snapshot), [snapshot]);
   const phase = PHASES.find((p) => p.phase === elevator.phase);
-  const stopped = snapshot.machines.filter((m) => m.status !== 'running' && m.status !== 'unknown');
   const missing = snapshot.machines.filter((m) => m.status === 'missingInput').length;
+  const full = snapshot.machines.filter((m) => m.status === 'outputFull').length;
+  const running = snapshot.machines.filter((m) => m.status === 'running').length;
 
   return (
     <>
@@ -110,7 +111,7 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
             <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{power.grids.length} {power.grids.length === 1 ? 'Netz' : 'Netze'}</span>
           </div>
           <div className="row" style={{ gap: 'var(--s-5)', alignItems: 'flex-start' }}>
-            <div><div className="label">Erzeugung</div><div className="kpi" style={{ fontSize: 'var(--fs-h2)' }}>{fmtMW(power.production)}</div></div>
+            <div><div className="label">Kapazität</div><div className="kpi" style={{ fontSize: 'var(--fs-h2)' }}>{fmtMW(power.production)}</div></div>
             <div><div className="label">Verbrauch</div><div className="kpi" style={{ fontSize: 'var(--fs-h2)' }}>{fmtMW(power.consumption)}</div></div>
           </div>
           <div className="stack" style={{ gap: 'var(--s-2)', marginTop: 'var(--s-4)' }}>
@@ -118,7 +119,7 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
               <div key={g.id}>
                 <div className="row between" style={{ fontSize: 'var(--fs-caption)' }}>
                   <span>Netz {g.id} {g.fuseTripped && <span className="badge bad">Sicherung raus</span>}</span>
-                  <span className="num muted">{fmtMW(g.consumption)} von {fmtMW(g.production)} · {g.production > 0 ? fmtPct(g.consumption / g.production) : '–'}</span>
+                  <span className="num muted">{fmtMW(g.consumption)} von {fmtMW(g.production)} · {g.production > 0 ? fmtPct(g.consumption / g.production) : '–'} Last</span>
                 </div>
                 <div className="bar"><i style={{ width: `${g.production > 0 ? Math.min(100, (g.consumption / g.production) * 100) : 0}%` }} /></div>
               </div>
@@ -128,12 +129,13 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
         </article>
       </section>
 
-      {stopped.length > 0 && (
-        <Notice kind="warn">
-          <strong>{stopped.length} Maschinen laufen nicht</strong>
-          {missing > 0 && <> – {missing} davon fehlt Input</>}. Die Fabrikansicht mit Details folgt im nächsten Ausbauschritt.
-        </Notice>
-      )}
+      <Notice kind={missing > 0 ? 'warn' : 'info'}>
+        <strong>{fmt(running, 0)} von {fmt(snapshot.machines.length, 0)} Maschinen laufen.</strong>
+        {missing > 0 && <> {fmt(missing, 0)} fehlt Input.</>}
+        {full > 0 && <> {fmt(full, 0)} stehen, weil ihr Ausgang voll ist (es wird mehr produziert als abgenommen).</>}
+        {' '}Produktion und Verbrauch unten sind der Durchschnitt der letzten 5 Minuten vor dem Speichern.
+      </Notice>
+      {snapshot.warnings.length > 0 && <Notice>{snapshot.warnings.join(' ')}</Notice>}
 
       <ItemTable balances={balances} />
     </>

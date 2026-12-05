@@ -116,54 +116,40 @@ export function PlannerPage() {
         <div className="head-actions"><Freshness snapshot={snapshot} /></div>
       </header>
 
-      <div className="split">
-        <aside className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">Pläne</h2></div>
-            <div className="stack" style={{ gap: 'var(--s-2)' }}>
-              <Link to="/planer?vorlage=aufzug" className="btn lime" style={{ justifyContent: 'flex-start' }}><Rocket aria-hidden="true" />Nächste Aufzugphase</Link>
-              <Link to="/planer" className="btn" style={{ justifyContent: 'flex-start' }}><Plus aria-hidden="true" />Leerer Plan</Link>
-              {plans && !hasImport && (
-                <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => withLogin(() => void save(phase5ImportPlan(getSettings().userName || 'Unbekannt')))}>
-                  <FileDown aria-hidden="true" />Euren Phase-5-Plan importieren
-                </button>
-              )}
-            </div>
-            <hr className="hr" style={{ margin: 'var(--s-4) 0' }} />
-            {plans === undefined ? <p className="muted">Lade …</p> : plans.length === 0 ? (
-              <p className="muted" style={{ margin: 0 }}>Noch keine gespeicherten Pläne.</p>
-            ) : (
-              <ul className="list-plain">
-                {plans.map((p) => (
-                  <li key={p.id}>
-                    <Link to={`/planer/${p.id}`} className={`pill ${p.id === id ? 'on' : ''}`} style={{ width: '100%', height: 'auto', padding: '10px 16px', borderRadius: 'var(--r-m)', textDecoration: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-                      <span style={{ fontWeight: 500 }}>{p.name}</span>
-                      <span className="row" style={{ gap: 'var(--s-2)', fontSize: 'var(--fs-caption)', opacity: 0.8 }}>
-                        <span className={`badge ${statusBadge(p.status)}`}>{STATUS.find((s) => s.value === p.status)?.label}</span>
-                        {p.updatedBy} · {dateTime(p.updatedAt)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </aside>
-
-        <div className="stack" style={{ minWidth: 0 }}>
-          {loadError && <Notice kind="bad">{loadError} <Link to="/planer">Neuen Plan anfangen</Link></Notice>}
-          {plan && (
-            <Editor
-              key={plan.id} plan={plan} isSaved={!!id} dirty={dirty} recipes={recipes} snapshotRecipes={!!snapshot?.unlockedRecipes.length}
-              balances={balances} snapshot={snapshot ?? null}
-              update={update} updateInput={updateInput}
-              onSave={() => withLogin(() => void save())} onDelete={() => withLogin(() => void remove())}
-              onChecklist={onChecklist}
-              onCopyLink={() => { void navigator.clipboard?.writeText(location.href); flash('Link kopiert'); }}
-            />
+      <section className="card" style={{ padding: 'var(--s-4)' }} aria-label="Pläne">
+        <div className="row" style={{ gap: 'var(--s-3)', alignItems: 'center' }}>
+          <Link to="/planer?vorlage=aufzug" className="btn lime"><Rocket aria-hidden="true" />Nächste Aufzugphase</Link>
+          <Link to="/planer" className="btn"><Plus aria-hidden="true" />Leerer Plan</Link>
+          {plans && !hasImport && (
+            <button className="btn" onClick={() => withLogin(() => void save(phase5ImportPlan(getSettings().userName || 'Unbekannt')))}>
+              <FileDown aria-hidden="true" />Euren Phase-5-Plan importieren
+            </button>
           )}
+          <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--line)', margin: '0 var(--s-2)' }} aria-hidden="true" />
+          <div className="row plan-strip" style={{ gap: 'var(--s-2)', overflowX: 'auto', flex: 1, minWidth: 0, paddingBottom: 2 }}>
+            {plans === undefined ? <span className="muted">Lade Pläne …</span> : plans.length === 0 ? (
+              <span className="muted">Noch keine gespeicherten Pläne. Speichern teilt einen Plan mit der Gruppe.</span>
+            ) : plans.map((p) => (
+              <Link key={p.id} to={`/planer/${p.id}`} className={`pill ${p.id === id ? 'on' : ''}`} style={{ textDecoration: 'none', flexShrink: 0 }} title={`${p.updatedBy} · ${dateTime(p.updatedAt)}`}>
+                <span className={`badge ${statusBadge(p.status)}`}>{STATUS.find((st) => st.value === p.status)?.label}</span>
+                {p.name}
+              </Link>
+            ))}
+          </div>
         </div>
-      </div>
+      </section>
+
+      {loadError && <Notice kind="bad">{loadError} <Link to="/planer">Neuen Plan anfangen</Link></Notice>}
+      {plan && (
+        <Editor
+          key={plan.id} plan={plan} isSaved={!!id} dirty={dirty} recipes={recipes} snapshotRecipes={!!snapshot?.unlockedRecipes.length}
+          balances={balances} snapshot={snapshot ?? null}
+          update={update} updateInput={updateInput}
+          onSave={() => withLogin(() => void save())} onDelete={() => withLogin(() => void remove())}
+          onChecklist={onChecklist}
+          onCopyLink={() => { void navigator.clipboard?.writeText(location.href); flash('Link kopiert'); }}
+        />
+      )}
       {login && <PasswordDialog onCancel={() => setLogin(null)} onDone={() => { const a = login; setLogin(null); a(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

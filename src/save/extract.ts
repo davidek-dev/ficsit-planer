@@ -1,55 +1,85 @@
 /**
- * Wandelt einen geparsten Spielstand (@etothepii/satisfactory-file-parser) in den
- * kompakten Snapshot um. Nur ausgewählte Daten, keine Spielerinventare.
+ * Wandelt einen geparsten Spielstand (@etothepii/satisfactory-file-parser 4.x, Spielversion 1.2)
+ * in den kompakten Snapshot um. Nur ausgewählte Daten, keine Spielerinventare.
  *
- * Die Struktur des Spielstands ist nicht offiziell dokumentiert; die Zugriffe hier sind
- * deshalb defensiv geschrieben. Unbekanntes landet in `warnings` statt einen Fehler zu werfen.
+ * Struktur (am echten Spielstand der Gruppe geprüft):
+ *  - Eigenschaften: properties[name].value, Arrays: properties[name].values
+ *  - Inventare: Komponente "<Gebäude>.InputInventory" usw. mit mInventoryStacks
+ *  - Stromnetze: FGPowerCircuit mit mCircuitID und mComponents (Stromanschlüsse der Gebäude)
+ *  - Aufzug: BP_GamePhaseManager_C.mTargetGamePhase, Lieferungen im Inventar des Weltraumaufzugs
+ *  - Reinheit der Nodes steht NICHT im Spielstand: Abgleich über die Position mit src/data/resource-nodes.json
  */
 import { GD } from '../calc/gamedata';
-import { SNAPSHOT_SCHEMA, type Circuit, type Extractor, type Generator, type Machine, type MachineStatus, type Purity, type Snapshot } from '../shared/snapshot';
+import nodeData from '../data/resource-nodes.json';
+import {
+  SNAPSHOT_SCHEMA, type Circuit, type Extractor, type Generator, type Machine, type MachineStatus, type Purity, type Snapshot,
+} from '../shared/snapshot';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Obj = { typePath: string; instanceName: string; properties: Record<string, any>; transform?: any; specialProperties?: any; components?: { pathName: string }[] };
+type Obj = { typePath: string; instanceName: string; properties: Record<string, any>; transform?: any; specialProperties?: any };
 
 const lastSeg = (path: string | undefined | null) => (path ? path.split('.').pop()! : '');
+const prop = (o: Obj | undefined, key: string): any => o?.properties?.[key];
 const val = (o: Obj | undefined, key: string): any => {
-  const p = o?.properties?.[key];
-  if (p === undefined) return undefined;
-  return Array.isArray(p) ? p.map((x) => x?.value) : p.value;
+  const p = prop(o, key);
+  return p === undefined ? undefined : p.values ?? p.value;
 };
-const num = (o: Obj | undefined, key: string, def: number) => {
+const num = (o: Obj | undefined, key: string, def: number): number => {
   const v = val(o, key);
   return typeof v === 'number' && Number.isFinite(v) ? v : def;
 };
 const ref = (o: Obj | undefined, key: string): string | null => {
   const v = val(o, key);
-  return v && typeof v === 'object' && typeof v.pathName === 'string' ? v.pathName : null;
+  return v && typeof v === 'object' && typeof v.pathName === 'string' && v.pathName ? v.pathName : null;
 };
-const shortId = (instanceName: string) => instanceName.split('.').pop()!.replace(/^Build_/, '');
+const shortId = (instanceName: string) => instanceName.split('.').pop()!.replace(/^Build_/, '').replace(/_C_/, '-');
 
 function posOf(o: Obj) {
   const t = o.transform?.translation ?? { x: 0, y: 0, z: 0 };
   return { x: Math.round(t.x / 100), y: Math.round(t.y / 100), z: Math.round(t.z / 100) };
 }
 
-/** Item-Klassen aus einer Inventar-Komponente (FGInventoryComponent.mInventoryStacks) */
-function inventoryItems(inv: Obj | undefined): { item: string; amount: number }[] {
+/** Inhalt eines Inventars (FGInventoryComponent) */
+export function inventoryItems(inv: Obj | undefined): { item: string; amount: number }[] {
   const stacks = val(inv, 'mInventoryStacks');
   if (!Array.isArray(stacks)) return [];
   const out: { item: string; amount: number }[] = [];
   for (const s of stacks) {
-    const props = s?.properties ?? s?.value?.properties ?? s;
-    const itemVal = props?.Item?.value ?? props?.Item;
-    const itemPath = itemVal?.itemReference?.pathName ?? itemVal?.itemClass?.pathName ?? itemVal?.itemName ?? '';
-    const amount = props?.NumItems?.value ?? props?.NumItems ?? 0;
-    const item = lastSeg(itemPath);
+    const item = lastSeg(s?.properties?.Item?.value?.itemReference?.pathName);
+    const amount = s?.properties?.NumItems?.value ?? 0;
     if (item && amount > 0) out.push({ item, amount });
   }
   return out;
 }
 
-const PURITY: Record<string, Purity> = { RP_Inpure: 'impure', RP_Impure: 'impure', RP_Normal: 'normal', RP_Pure: 'pure' };
-const PHASE_RE = /Phase_(\d)/;
+// ---------------------------------------------------------------------------
+// Reinheit der Rohstoff-Nodes über die Kartenposition
+// ---------------------------------------------------------------------------
+/** Umrechnung Spielkoordinaten (cm) in das Kartenformat der Knotenliste – exakt ermittelt am Spielstand */
+const toMap = (x: number, y: number) => ({ lng: x / 5859.37 + 71.41522, lat: -y / 5859.37 - 80 });
+type NodeRow = [string, string, number, number];
+const NODES = (nodeData as unknown as { nodes: NodeRow[] }).nodes;
+const PURITIES: Record<string, Purity> = { impure: 'impure', normal: 'normal', pure: 'pure' };
+
+export function lookupNode(o: Obj | undefined): { item: string | null; purity: Purity | null } {
+  const t = o?.transform?.translation;
+  if (!t) return { item: null, purity: null };
+  const p = toMap(t.x, t.y);
+  let best: NodeRow | null = null;
+  let bestD = Infinity;
+  for (const n of NODES) {
+    const d = (n[2] - p.lng) ** 2 + (n[3] - p.lat) ** 2;
+    if (d < bestD) { bestD = d; best = n; }
+  }
+  if (!best || bestD > 0.02 ** 2) return { item: null, purity: null };
+  return { item: best[0] === 'geyser' ? null : best[0], purity: PURITIES[best[1]] ?? null };
+}
+
+/** Geothermie: Durchschnittsleistung je Reinheit (MW) */
+const GEOTHERMAL_MW: Record<Purity, number> = { impure: 100, normal: 200, pure: 400 };
+/** Batterie: Kapazität in MWh */
+const BATTERY_MWH = 100;
+const MANUFACTURER_RE = /^Build_(ConstructorMk1|SmelterMk1|FoundryMk1|OilRefinery|Packager|ManufacturerMk1|AssemblerMk1|Blender|HadronCollider|Converter|QuantumEncoder)_C$/;
 
 export interface ExtractOptions { fileName: string; uploadedBy: string }
 
@@ -62,69 +92,77 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
     const p = ref(o, key);
     return p ? byName.get(p) : undefined;
   };
+  const shardsOf = (o: Obj) => inventoryItems(comp(o, 'mInventoryPotential')).filter((s) => s.item === 'Desc_CrystalShard_C').reduce((a, s) => a + s.amount, 0);
+  const productivityOf = (o: Obj) => {
+    const produce = num(o, 'mLastProductivityMeasurementProduceDuration', 0);
+    const total = num(o, 'mLastProductivityMeasurementDuration', 0);
+    return total > 0 ? Math.min(1, produce / total) : undefined;
+  };
 
-  // Stromnetze: Komponente -> Netz-ID
+  // Stromnetze: Gebäude-Instanz -> Netz-ID
   const circuitOf = new Map<string, number>();
-  const circuits: Circuit[] = [];
+  const circuits = new Map<number, Circuit>();
   for (const o of objects) {
     if (!o.typePath.endsWith('FGPowerCircuit')) continue;
-    const id = num(o, 'mCircuitID', circuits.length);
-    const members = val(o, 'mComponents');
-    if (Array.isArray(members)) for (const m of members) if (m?.pathName) circuitOf.set(m.pathName.split('.').slice(0, -1).join('.'), id);
-    circuits.push({ id, production: 0, consumption: 0, batteryCapacity: 0, fuseTripped: !!val(o, 'mIsFuseTriggered') });
+    const id = num(o, 'mCircuitID', circuits.size);
+    for (const m of val(o, 'mComponents') ?? []) {
+      if (m?.pathName) circuitOf.set(m.pathName.split('.').slice(0, -1).join('.'), id);
+    }
+    circuits.set(id, { id, production: 0, consumption: 0, batteryCapacity: 0, fuseTripped: !!val(o, 'mIsFuseTriggered') });
   }
   const circuitFor = (o: Obj) => circuitOf.get(o.instanceName);
 
   const machines: Machine[] = [];
   const extractors: Extractor[] = [];
   const generators: Generator[] = [];
-  const storageTotals = new Map<string, number>();
-  const addStock = (item: string, amount: number) => storageTotals.set(item, (storageTotals.get(item) ?? 0) + amount);
+  const storage = new Map<string, number>();
+  const addStock = (item: string, amount: number) => storage.set(item, (storage.get(item) ?? 0) + amount);
   const depot: { item: string; amount: number }[] = [];
   let unlockedRecipes: string[] = [];
   let phase = 1;
   const delivered: { item: string; amount: number }[] = [];
   const foundationCells = new Set<string>();
   const CELL = 8;
+  let unknownPurity = 0;
+  let unknownItem = 0;
 
   for (const o of objects) {
     const cls = lastSeg(o.typePath);
     const building = GD.buildings[cls];
 
-    if (building?.kind === 'manufacturer' || building?.kind === 'pressurizer') {
+    if (MANUFACTURER_RE.test(cls) && building) {
       const recipe = lastSeg(ref(o, 'mCurrentRecipe')) || null;
-      const clock = num(o, 'mCurrentPotential', 1);
+      const slots = building.sloopSlots;
       const boost = num(o, 'mCurrentProductionBoost', 1);
-      const produceDur = num(o, 'mLastProductivityMeasurementProduceDuration', NaN);
-      const measureDur = num(o, 'mLastProductivityMeasurementDuration', NaN);
-      const productivity = Number.isFinite(produceDur) && measureDur > 0 ? Math.min(1, produceDur / measureDur) : undefined;
-      const shards = inventoryItems(comp(o, 'mInventoryPotential')).filter((s) => s.item === 'Desc_CrystalShard_C').reduce((a, s) => a + s.amount, 0);
-      let status: MachineStatus = 'unknown';
-      if (!recipe && building.kind === 'manufacturer') status = 'noRecipe';
+      const productivity = productivityOf(o);
+      let status: MachineStatus;
+      if (!recipe) status = 'noRecipe';
       else if (val(o, 'mIsProductionPaused')) status = 'paused';
-      else if (productivity !== undefined) status = productivity > 0.05 ? 'running' : guessIdle(o, comp, recipe);
+      else if (productivity === undefined) status = 'unknown';
+      else if (productivity > 0.05) status = 'running';
+      else status = idleReason(o, comp, recipe);
       machines.push({
-        id: shortId(o.instanceName), building: cls, recipe, clock, shards,
-        sloops: Math.round((boost - 1) * (building.sloopSlots || 0)),
-        status, productivity, circuit: circuitFor(o), pos: posOf(o),
+        id: shortId(o.instanceName), building: cls, recipe, clock: num(o, 'mCurrentPotential', 1),
+        shards: shardsOf(o), sloops: Math.round((boost - 1) * slots), status, productivity,
+        circuit: circuitFor(o), pos: posOf(o),
       });
       continue;
     }
 
-    if (building?.kind === 'extractor' || building?.kind === 'well') {
-      const nodePath = ref(o, 'mExtractableResource');
-      const node = nodePath ? byName.get(nodePath) : undefined;
-      let item = lastSeg(ref(node, 'mResourceClass')) || null;
-      if (!item && cls === 'Build_WaterPump_C') item = 'Desc_Water_C';
-      const purityRaw = val(node, 'mPurity');
-      const purity = typeof purityRaw === 'string' ? PURITY[lastSeg(purityRaw.replace('::', '.'))] ?? null : null;
-      const produceDur = num(o, 'mLastProductivityMeasurementProduceDuration', NaN);
-      const measureDur = num(o, 'mLastProductivityMeasurementDuration', NaN);
+    if (building && (building.kind === 'extractor' || building.kind === 'well')) {
+      const node = byName.get(ref(o, 'mExtractableResource') ?? '');
+      const fromMap = cls === 'Build_WaterPump_C' || building.kind === 'well' ? { item: null, purity: null } : lookupNode(node);
+      const out = inventoryItems(comp(o, 'mOutputInventory') ?? byName.get(`${o.instanceName}.OutputInventory`));
+      const item = out[0]?.item ?? fromMap.item ?? (cls === 'Build_WaterPump_C' ? 'Desc_Water_C' : null);
+      // Wasserextraktoren haben keine Reinheit; Brunnen-Satelliten stehen nicht in der Knotenliste
+      const purity: Purity | null = cls === 'Build_WaterPump_C' ? 'normal' : fromMap.purity;
+      if (!purity) unknownPurity++;
+      if (!item) unknownItem++;
+      const productivity = productivityOf(o);
       extractors.push({
-        id: shortId(o.instanceName), building: cls, item, purity: cls === 'Build_WaterPump_C' ? 'normal' : purity,
-        clock: num(o, 'mCurrentPotential', 1),
-        shards: inventoryItems(comp(o, 'mInventoryPotential')).filter((s) => s.item === 'Desc_CrystalShard_C').reduce((a, s) => a + s.amount, 0),
-        status: val(o, 'mIsProductionPaused') ? 'paused' : Number.isFinite(produceDur) && measureDur > 0 ? (produceDur / measureDur > 0.05 ? 'running' : 'outputFull') : 'unknown',
+        id: shortId(o.instanceName), building: cls, item, purity: purity ?? 'normal', purityKnown: !!purity,
+        clock: num(o, 'mCurrentPotential', 1), shards: shardsOf(o), productivity,
+        status: val(o, 'mIsProductionPaused') ? 'paused' : productivity === undefined ? 'unknown' : productivity > 0.05 ? 'running' : 'outputFull',
         circuit: circuitFor(o), pos: posOf(o),
       });
       continue;
@@ -132,61 +170,63 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
 
     if (building?.kind === 'generator') {
       const clock = num(o, 'mCurrentPotential', 1);
-      const fuelInv = inventoryItems(comp(o, 'mFuelInventory'));
-      const fuel = lastSeg(ref(o, 'mCurrentFuelClass')) || fuelInv[0]?.item || null;
-      const hasFuel = cls === 'Build_GeneratorGeoThermal_C' || fuelInv.length > 0 || num(o, 'mCurrentFuelAmount', 0) > 0;
-      const base = building.powerProduction ?? 0;
-      const power = hasFuel ? base * Math.pow(clock, 1 / building.powerExponent) : 0;
+      let power = 0;
+      let fuel: string | null = null;
+      if (cls === 'Build_GeneratorGeoThermal_C') {
+        const purity = lookupNode(byName.get(ref(o, 'mExtractableResource') ?? '')).purity ?? 'normal';
+        power = GEOTHERMAL_MW[purity];
+      } else {
+        fuel = lastSeg(ref(o, 'mCurrentFuelClass')) || inventoryItems(comp(o, 'mFuelInventory'))[0]?.item || null;
+        const hasFuel = num(o, 'mCurrentFuelAmount', 0) > 0 || inventoryItems(comp(o, 'mFuelInventory')).length > 0;
+        power = hasFuel ? (building.powerProduction ?? 0) * Math.pow(clock, 1 / building.powerExponent) : 0;
+      }
       generators.push({ id: shortId(o.instanceName), building: cls, fuel, clock, power, circuit: circuitFor(o), pos: posOf(o) });
       continue;
     }
 
-    if (/StorageContainer|StorageIntegrated|StoragePlayer|CentralStorage|StorageMedkit/.test(cls) && cls.startsWith('Build_')) {
+    if (cls === 'Build_PowerStorageMk1_C') {
+      const c = circuits.get(circuitFor(o) ?? -1);
+      if (c) c.batteryCapacity += BATTERY_MWH;
+      continue;
+    }
+
+    if (/^Build_(StorageContainerMk[12]|StorageIntegrated|StorageMedkit|StoragePlayer|IndustrialTank|PipeStorageTank)_C$/.test(cls)) {
       for (const s of inventoryItems(comp(o, 'mStorageInventory'))) addStock(s.item, s.amount);
       continue;
     }
 
-    if (/CentralStorageSubsystem/.test(cls)) {
-      const stored = val(o, 'mStoredItems');
-      if (Array.isArray(stored)) {
-        for (const s of stored) {
-          const p = s?.properties ?? s;
-          const item = lastSeg(p?.ItemClass?.value?.pathName ?? p?.ItemClass?.pathName);
-          const amount = p?.Amount?.value ?? p?.Amount ?? 0;
-          if (item && amount > 0) { depot.push({ item, amount }); addStock(item, amount); }
-        }
+    if (cls === 'FGCentralStorageSubsystem') {
+      for (const s of val(o, 'mStoredItems') ?? []) {
+        const item = lastSeg(s?.properties?.ItemClass?.value?.pathName);
+        const amount = s?.properties?.Amount?.value ?? 0;
+        if (item && amount > 0) { depot.push({ item, amount }); addStock(item, amount); }
       }
       continue;
     }
 
-    if (/RecipeManager/.test(cls)) {
-      const list = val(o, 'mAvailableRecipes');
-      if (Array.isArray(list)) unlockedRecipes = list.map((r: any) => lastSeg(r?.pathName)).filter(Boolean);
+    if (cls === 'FGRecipeManager') {
+      unlockedRecipes = (val(o, 'mAvailableRecipes') ?? []).map((r: any) => lastSeg(r?.pathName)).filter(Boolean);
       continue;
     }
 
-    if (/GamePhaseManager/.test(cls)) {
-      const p = ref(o, 'mCurrentGamePhase') ?? String(val(o, 'mCurrentGamePhase') ?? '');
-      const m = p.match(PHASE_RE);
-      if (m) phase = Number(m[1]);
-      else if (/Victory|Launch/i.test(p)) phase = 6;
-      const paid = val(o, 'mPaidOffCost') ?? val(o, 'mCurrentPhasePaidOffCosts');
-      if (Array.isArray(paid)) {
-        for (const c of paid) {
-          const props = c?.properties ?? c;
-          const item = lastSeg(props?.ItemClass?.value?.pathName ?? props?.ItemClass?.pathName);
-          const amount = props?.Amount?.value ?? props?.Amount ?? 0;
-          if (item) delivered.push({ item, amount });
-        }
-      }
+    if (cls === 'BP_GamePhaseManager_C') {
+      // mTargetGamePhase = Phase, deren Teile gerade geliefert werden
+      const target = (ref(o, 'mTargetGamePhase') ?? '').match(/Phase_(\d)/);
+      const current = (ref(o, 'mCurrentGamePhase') ?? '').match(/Phase_(\d)/);
+      if (target) phase = Number(target[1]);
+      else if (current) phase = Number(current[1]) + 1;
+      if (/Victory|Launch|Ending/i.test(ref(o, 'mCurrentGamePhase') ?? '')) phase = 6;
       continue;
     }
 
-    if (/LightweightBuildableSubsystem/.test(cls)) {
-      const list = o.specialProperties?.buildables ?? [];
-      for (const b of list) {
-        const type = lastSeg(b?.typeReference?.pathName ?? '');
-        if (!/Foundation|Ramp/.test(type)) continue;
+    if (cls === 'Build_SpaceElevator_C') {
+      for (const s of inventoryItems(comp(o, 'mInputInventory'))) delivered.push(s);
+      continue;
+    }
+
+    if (cls === 'FGLightweightBuildableSubsystem') {
+      for (const b of o.specialProperties?.buildables ?? []) {
+        if (!/Foundation|Ramp/.test(lastSeg(b?.typeReference?.pathName))) continue;
         for (const inst of b.instances ?? []) {
           const t = inst?.transform?.translation;
           if (t) foundationCells.add(`${Math.floor(t.x / 100 / CELL)},${Math.floor(t.y / 100 / CELL)}`);
@@ -195,61 +235,77 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
     }
   }
 
-  // Strom je Netz aus Gebäuden berechnen
-  const circuitMap = new Map(circuits.map((c) => [c.id, c]));
-  for (const g of generators) if (g.circuit !== undefined) circuitMap.get(g.circuit)!.production += g.power;
+  // Lieferungen zusammenfassen (mehrere Stapel desselben Teils)
+  const deliveredSum = new Map<string, number>();
+  for (const d of delivered) deliveredSum.set(d.item, (deliveredSum.get(d.item) ?? 0) + d.amount);
+
+  // Stromverbrauch je Netz aus den Gebäuden berechnen (Spielstand enthält keine Netz-Statistik)
+  const add = (id: number | undefined, key: 'production' | 'consumption', v: number) => {
+    const c = id === undefined ? undefined : circuits.get(id);
+    if (c) c[key] += v;
+  };
+  for (const g of generators) add(g.circuit, 'production', g.power);
   for (const m of machines) {
-    if (m.circuit === undefined || m.status === 'paused' || m.status === 'noRecipe') continue;
+    if (m.status === 'paused' || m.status === 'noRecipe') continue;
     const r = m.recipe ? GD.recipes[m.recipe] : undefined;
     const b = GD.buildings[m.building];
     const base = r?.variablePower ? (r.variablePower.min + r.variablePower.max) / 2 : b?.power ?? 0;
-    const slots = b?.sloopSlots ?? 0;
-    const boost = slots > 0 ? 1 + m.sloops / slots : 1;
-    circuitMap.get(m.circuit)!.consumption += base * Math.pow(m.clock, b?.powerExponent ?? 1.321929) * boost * boost;
+    const boost = b && b.sloopSlots > 0 ? 1 + m.sloops / b.sloopSlots : 1;
+    // Stehende Maschinen verbrauchen fast nichts: mit Produktivität gewichten
+    add(m.circuit, 'consumption', base * Math.pow(m.clock, b?.powerExponent ?? 1.321929) * boost * boost * (m.productivity ?? 1));
   }
   for (const e of extractors) {
-    if (e.circuit === undefined) continue;
     const b = GD.buildings[e.building];
-    circuitMap.get(e.circuit)!.consumption += (b?.power ?? 0) * Math.pow(e.clock, b?.powerExponent ?? 1.321929);
+    const base = b?.kind === 'well' ? 0 : b?.power ?? 0;
+    add(e.circuit, 'consumption', base * Math.pow(e.clock, b?.powerExponent ?? 1.321929) * (e.productivity ?? 1));
   }
 
-  if (unlockedRecipes.length === 0) warnings.push('Freigeschaltete Rezepte nicht gefunden.');
-  const header = save.header ?? {};
-  const saveDate = typeof header.saveDateTime === 'string' && /^\d+$/.test(header.saveDateTime)
-    ? ticksToIso(header.saveDateTime) : null;
+  if (unlockedRecipes.length === 0) warnings.push('Freigeschaltete Rezepte wurden nicht gefunden, der Planer nutzt die Standardrezepte.');
+  if (unknownPurity > 0) warnings.push(`Bei ${unknownPurity} Extraktoren ist die Reinheit der Node unbekannt (neue Nodes oder Brunnen) und wird als normal gerechnet.`);
+  if (unknownItem > 0) warnings.push(`Bei ${unknownItem} Extraktoren ließ sich der Rohstoff nicht bestimmen.`);
 
+  const header = save.header ?? {};
   return {
     schema: SNAPSHOT_SCHEMA,
     id: '', createdAt: new Date().toISOString(), uploadedBy: opts.uploadedBy, source: 'save',
     save: {
-      fileName: opts.fileName, sessionName: header.sessionName ?? '', savedAt: saveDate,
-      playtimeSeconds: header.playDurationSeconds ?? null, buildVersion: header.buildVersion ?? null,
+      fileName: opts.fileName, sessionName: header.sessionName ?? '',
+      savedAt: parseSaveDate(header.saveDateTime),
+      playtimeSeconds: typeof header.playDurationSeconds === 'number' ? header.playDurationSeconds : null,
+      buildVersion: typeof header.buildVersion === 'number' ? header.buildVersion : null,
     },
-    elevator: { phase, delivered },
+    elevator: { phase, delivered: [...deliveredSum].map(([item, amount]) => ({ item, amount })) },
     unlockedRecipes,
     machines, extractors, generators,
-    circuits: [...circuitMap.values()],
-    storage: [...storageTotals].map(([item, amount]) => ({ item, amount })),
+    circuits: [...circuits.values()],
+    storage: [...storage].map(([item, amount]) => ({ item, amount })),
     depot,
     foundations: { cell: CELL, cells: [...foundationCells].map((c) => c.split(',').map(Number) as [number, number]) },
     warnings,
   };
 }
 
-/** Warum steht eine Maschine? Fehlt ein Input, ist es "missingInput", sonst "outputFull". */
-function guessIdle(o: Obj, comp: (o: Obj, key: string) => Obj | undefined, recipe: string | null): MachineStatus {
-  const r = recipe ? GD.recipes[recipe] : undefined;
+/** Warum steht eine Maschine? Fehlt ein Input, ist es "missingInput", sonst ist der Ausgang voll. */
+function idleReason(o: Obj, comp: (o: Obj, key: string) => Obj | undefined, recipe: string): MachineStatus {
+  const r = GD.recipes[recipe];
   if (!r) return 'unknown';
   const inv = inventoryItems(comp(o, 'mInputInventory'));
-  const lacks = r.inputs.some((i) => (inv.find((s) => s.item === i.item)?.amount ?? 0) < i.amount * (GD.items[i.item]?.form === 'solid' ? 1 : 1000));
+  const lacks = r.inputs.some((i) => {
+    const have = inv.find((s) => s.item === i.item)?.amount ?? 0;
+    // Flüssigkeiten liegen im Inventar in Litern
+    return have < i.amount * (GD.items[i.item]?.form === 'solid' ? 1 : 1000);
+  });
   return lacks ? 'missingInput' : 'outputFull';
 }
 
-/** .NET-Ticks (100 ns seit 0001-01-01) in ISO-Datum */
-function ticksToIso(ticks: string): string | null {
+/** Speicherdatum: Unix-Millisekunden (1.2) oder .NET-Ticks (ältere Saves) */
+function parseSaveDate(v: unknown): string | null {
+  if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'bigint') return null;
   try {
-    const ms = Number(BigInt(ticks) / 10000n) - 62135596800000;
-    return new Date(ms).toISOString();
+    const n = BigInt(v as string);
+    const ms = n > 10n ** 15n ? Number(n / 10000n) - 62135596800000 : Number(n);
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
   } catch {
     return null;
   }
