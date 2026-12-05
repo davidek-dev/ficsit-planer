@@ -9,6 +9,13 @@ import { elevatorStatus, itemBalances, powerSummary, type ItemBalance } from '..
 import { Delta, Empty, Freshness, ItemCell, ItemIcon, Notice, Rate } from '../components/ui';
 import type { Snapshot } from '../shared/snapshot';
 
+/** Spielminuten als "17:30" für die Punktmatrix-Anzeige */
+const hhmm = (minutes: number) => {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return h >= 1000 ? `${h}h` : `${h}:${m.toString().padStart(2, '0')}`;
+};
+
 export function Overview() {
   const { data: snapshot, isLoading, error } = useLatestSnapshot();
   return (
@@ -86,7 +93,8 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
           <div className="card-head">
             <h2 className="card-title"><span className="tile-icon"><Hourglass aria-hidden="true" /></span>Restzeit</h2>
           </div>
-          <span className="dot dot-l" style={{ marginTop: 'auto' }}>{Number.isFinite(elevator.minutes) ? duration(elevator.minutes).replace(' min', '') : '∞'}</span>
+          <span className="dot dot-l nowrap" style={{ marginTop: 'auto' }}>{Number.isFinite(elevator.minutes) ? hhmm(elevator.minutes) : '∞'}</span>
+          {Number.isFinite(elevator.minutes) && <span className="label" style={{ color: 'rgb(238 240 235 / 62%)', marginTop: 'var(--s-2)' }}>Stunden : Minuten · {duration(elevator.minutes)}</span>}
           <p className="muted" style={{ margin: 'var(--s-3) 0 0' }}>
             {Number.isFinite(elevator.minutes)
               ? 'Spielzeit bei der aktuellen Produktion, bis alle Teile dieser Phase da sind.'
@@ -102,8 +110,8 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
             <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{power.grids.length} {power.grids.length === 1 ? 'Netz' : 'Netze'}</span>
           </div>
           <div className="row" style={{ gap: 'var(--s-5)', alignItems: 'flex-start' }}>
-            <div><div className="label">Erzeugung</div><div className="kpi">{fmtMW(power.production)}</div></div>
-            <div><div className="label">Verbrauch</div><div className="kpi">{fmtMW(power.consumption)}</div></div>
+            <div><div className="label">Erzeugung</div><div className="kpi" style={{ fontSize: 'var(--fs-h2)' }}>{fmtMW(power.production)}</div></div>
+            <div><div className="label">Verbrauch</div><div className="kpi" style={{ fontSize: 'var(--fs-h2)' }}>{fmtMW(power.consumption)}</div></div>
           </div>
           <div className="stack" style={{ gap: 'var(--s-2)', marginTop: 'var(--s-4)' }}>
             {power.grids.slice(0, 4).map((g) => (
