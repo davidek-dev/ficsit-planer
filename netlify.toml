@@ -1,0 +1,42 @@
+# Alle Build-Einstellungen stehen hier, im Netlify-Dashboard muss nichts eingestellt werden.
+[build]
+  # Typecheck und Tests laufen vor jedem Build. Schlagen sie fehl, wird nicht deployt.
+  command = "npm run ci"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+# Alternative zu "npm run dev" + "npm run dev:api": netlify dev (Netlify CLI)
+[dev]
+  command = "npm run dev"
+  targetPort = 5173
+  port = 8888
+  framework = "#custom"
+
+# Single-Page-App: alle Pfade auf index.html (die /api-Functions haben Vorrang)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/icons/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex"
+    Referrer-Policy = "same-origin"
+    X-Content-Type-Options = "nosniff"

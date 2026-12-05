@@ -1,0 +1,115 @@
+/*
+ * Design-Tokens – einzige Quelle für Farben, Schrift, Abstände, Radien.
+ *
+ * Schriftgrößen: goldener Schnitt in halben Schritten (Faktor √φ ≈ 1,272) ab 15 px.
+ * Abstände und Radien: Fibonacci-Folge (5, 8, 13, 21, 34, 55, 89).
+ * Zeilenhöhe Fließtext: φ (1,618).
+ *
+ * Hell = :root, Dunkel = [data-theme="dark"]. Standard folgt der Systemeinstellung.
+ */
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/doto/full.css';
+
+:root {
+  /* Schrift */
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --font-dot: 'Doto Variable', 'Geist Variable', monospace;
+  --phi: 1.618;
+  --fs-caption: 0.75rem;   /* 12 */
+  --fs-body: 0.9375rem;    /* 15 */
+  --fs-lead: 1.1875rem;    /* 19 */
+  --fs-h3: 1.5rem;         /* 24 */
+  --fs-h2: 1.9375rem;      /* 31 */
+  --fs-kpi: 2.4375rem;     /* 39 */
+  --fs-title: 3.125rem;    /* 50 */
+  --fs-dot: 4rem;          /* 64 */
+  --fs-dot-xl: 5.0625rem;  /* 81 */
+  --fw-thin: 300;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --lh-body: 1.618;
+  --lh-tight: 1.05;
+  --tracking-title: -0.025em;
+  --tracking-label: 0.06em;
+
+  /* Abstände (Fibonacci) */
+  --s-1: 0.3125rem;  /* 5 */
+  --s-2: 0.5rem;     /* 8 */
+  --s-3: 0.8125rem;  /* 13 */
+  --s-4: 1.3125rem;  /* 21 */
+  --s-5: 2.125rem;   /* 34 */
+  --s-6: 3.4375rem;  /* 55 */
+  --s-7: 5.5625rem;  /* 89 */
+
+  /* Radien */
+  --r-s: 8px;
+  --r-m: 13px;
+  --r-l: 21px;
+  --r-xl: 34px;
+  --r-pill: 999px;
+
+  /* Bewegung */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur: 180ms;
+
+  /* Farben hell */
+  color-scheme: light;
+  --bg: #e8ebe6;
+  --surface: #f6f7f4;
+  --surface-2: #ffffff;
+  --surface-sunken: #eef0ec;
+  --text: #121312;
+  --text-muted: #5e635d;
+  --line: #dadfd7;
+  --line-strong: #8a9088;
+  --inverse: #141514;
+  --on-inverse: #f6f7f4;
+  --primary: #141514;
+  --on-primary: #f6f7f4;
+  --accent: #ddf36a;
+  --accent-soft: #eef8c4;
+  --accent-ink: #2e3a00;
+  --accent-edge: #748c10;
+  --danger-soft: #fbe3df;
+  --danger-ink: #a8281f;
+  --warn-soft: #fcefc7;
+  --warn-ink: #7a5600;
+  --plan-soft: #e6ddfb;
+  --plan-ink: #5a3fb0;
+  --chart-1: #141514;
+  --chart-2: #ddf36a;
+  --shadow-card: 0 1px 2px rgb(18 19 18 / 4%);
+  --shadow-pop: 0 13px 34px rgb(18 19 18 / 12%);
+  --focus: 0 0 0 3px rgb(116 140 16 / 45%);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0e0f0e;
+  --surface: #171917;
+  --surface-2: #1f221f;
+  --surface-sunken: #121412;
+  --text: #eef0eb;
+  --text-muted: #9ca39a;
+  --line: #2a2e2a;
+  --line-strong: #737a70;
+  --inverse: #090a09;
+  --on-inverse: #eef0eb;
+  --primary: #d4ee5e;
+  --on-primary: #121312;
+  --accent: #d4ee5e;
+  --accent-soft: #2b3310;
+  --accent-ink: #d4ee5e;
+  --accent-edge: #d4ee5e;
+  --danger-soft: #3a1714;
+  --danger-ink: #ff8a7f;
+  --warn-soft: #33290c;
+  --warn-ink: #f2c14e;
+  --plan-soft: #241d3d;
+  --plan-ink: #b9a6ff;
+  --chart-1: #e2e5df;
+  --chart-2: #d4ee5e;
+  --shadow-card: none;
+  --shadow-pop: 0 13px 34px rgb(0 0 0 / 50%);
+  --focus: 0 0 0 3px rgb(212 238 94 / 40%);
+}

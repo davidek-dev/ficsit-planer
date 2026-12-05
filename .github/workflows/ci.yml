@@ -1,0 +1,23 @@
+# Prüft bei jedem Push und Pull Request Typen, Tests und Build.
+# Mit Branch Protection auf main (siehe README) kann nur gemergt werden, wenn dieser Check grün ist.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    name: Typecheck, Tests, Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx vite build
