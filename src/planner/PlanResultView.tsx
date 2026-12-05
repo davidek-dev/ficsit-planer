@@ -2,7 +2,7 @@
  * Ergebnis eines Plans: Kennzahlen, Diagramm, Tabelle, Rohstoffe, Nebenprodukte,
  * Baumaterial und Aufgaben.
  */
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Boxes, Gem, Plug, Sparkles, Wrench } from 'lucide-react';
 import { GD, buildingName, itemName, recipeName } from '../calc/gamedata';
 import type { PlanResult } from '../calc/planner';
@@ -34,6 +34,14 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
   referencePowerMW?: number;
 }) {
   const [tab, setTab] = useState<Tab>('diagram');
+  /** Aufgeklappte Verwendung: Zeile und Item */
+  const [usage, setUsage] = useState<{ recipe: string; item: string } | null>(null);
+  const toggleUsage = (recipe: string, item: string) =>
+    setUsage((u) => (u?.recipe === recipe && u.item === item ? null : { recipe, item }));
+  const jumpTo = (recipe: string, item: string) => {
+    setUsage({ recipe, item });
+    requestAnimationFrame(() => document.getElementById(`line-${recipe}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  };
   const totalBuildings = result.lines.reduce((a, l) => a + l.groups.reduce((b, g) => b + g.count, 0), 0);
   const done = result.lines.filter((l) => checklist[l.recipe]?.done).length;
   const TABS: { id: Tab; label: string; count?: number }[] = [
@@ -112,15 +120,21 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
             <thead><tr><th>Rezept</th><th>Gebäude und Taktrate</th><th>Input</th><th>Output</th><th className="r">Strom</th></tr></thead>
             <tbody>
               {result.lines.map((l) => (
-                <tr key={l.recipe}>
-                  <td><ItemCell id={GD.recipes[l.recipe].outputs[0].item} sub={<>{GD.recipes[l.recipe].alternate ? <span className="badge plan">Alternativ</span> : buildingName(l.building)}{locked?.has(l.recipe) && <span className="badge bad" style={{ marginLeft: 4 }}>gesperrt</span>}</>} />
+                <Fragment key={l.recipe}>
+                <tr id={`line-${l.recipe}`} className={usage?.recipe === l.recipe ? 'row-open' : undefined}>
+                  <td><button type="button" className="cell-btn" aria-expanded={usage?.recipe === l.recipe && usage.item === GD.recipes[l.recipe].outputs[0].item} title="Zeigen, wofür das verwendet wird"
+                    onClick={() => toggleUsage(l.recipe, GD.recipes[l.recipe].outputs[0].item)}><ItemCell id={GD.recipes[l.recipe].outputs[0].item} sub={<>{GD.recipes[l.recipe].alternate ? <span className="badge plan">Alternativ</span> : buildingName(l.building)}{locked?.has(l.recipe) && <span className="badge bad" style={{ marginLeft: 4 }}>gesperrt</span>}</>} /></button>
                     {GD.recipes[l.recipe].alternate && <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginLeft: 47 }}>{recipeName(l.recipe)} · {buildingName(l.building)}</div>}
                   </td>
                   <td><GroupText line={l} /></td>
-                  <td><Flows flows={l.inputs} /></td>
-                  <td><Flows flows={l.outputs} /></td>
-                  <td className="r">{fmt(l.power, 0)} MW</td>
+                  <td><Flows flows={l.inputs} active={usage?.recipe === l.recipe ? usage.item : undefined} onPick={(item) => toggleUsage(l.recipe, item)} /></td>
+                  <td><Flows flows={l.outputs} active={usage?.recipe === l.recipe ? usage.item : undefined} onPick={(item) => toggleUsage(l.recipe, item)} /></td>
+                  <td className="r nowrap">{fmt(l.power, 0)} MW</td>
                 </tr>
+                {usage?.recipe === l.recipe && (
+                  <tr className="usage-row"><td colSpan={5}><ItemUsage item={usage.item} result={result} onJump={jumpTo} onClose={() => setUsage(null)} /></td></tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table></div>
@@ -237,16 +251,96 @@ function GroupText({ line }: { line: PlanResult['lines'][number] }) {
   );
 }
 
-function Flows({ flows }: { flows: { item: string; rate: number }[] }) {
+function Flows({ flows, onPick, active }: { flows: { item: string; rate: number }[]; onPick?: (item: string) => void; active?: string }) {
   return (
     <span className="stack" style={{ gap: 4 }}>
-      {flows.map((f) => (
-        <span key={f.item} className="row" style={{ gap: 'var(--s-2)', fontSize: 'var(--fs-caption)' }}>
-          <ItemIcon id={f.item} size="s" />
-          <Rate value={f.rate} item={f.item} />
-          <span className="muted">{itemName(f.item)}</span>
-        </span>
-      ))}
+      {flows.map((f) => {
+        const inner = (
+          <>
+            <ItemIcon id={f.item} size="s" />
+            <Rate value={f.rate} item={f.item} />
+            <span className="muted">{itemName(f.item)}</span>
+          </>
+        );
+        return onPick ? (
+          <button key={f.item} type="button" className={`flow-btn ${active === f.item ? 'on' : ''}`} aria-expanded={active === f.item}
+            title="Zeigen, wofür das verwendet wird" onClick={() => onPick(f.item)}>{inner}</button>
+        ) : (
+          <span key={f.item} className="row" style={{ gap: 'var(--s-2)', fontSize: 'var(--fs-caption)' }}>{inner}</span>
+        );
+      })}
     </span>
+  );
+}
+
+/**
+ * Woher kommt ein Item und wofür wird es verwendet? Summen je Rezeptzeile, dazu Rohstoffe,
+ * vorhandene Inputs, Ziele des Plans und Überschuss.
+ */
+function ItemUsage({ item, result, onJump, onClose }: {
+  item: string; result: PlanResult; onJump: (recipe: string, item: string) => void; onClose: () => void;
+}) {
+  const sources: { key: string; label: string; sub: string; rate: number; recipe?: string }[] = [];
+  const uses: typeof sources = [];
+  for (const r of result.raw) if (r.item === item) sources.push({ key: 'raw', label: 'Abbau', sub: 'Rohstoff', rate: r.rate });
+  for (const i of result.usedInputs) if (i.item === item) sources.push({ key: 'in', label: 'Vorhandener Überschuss', sub: 'aus euren Fabriken', rate: i.rate });
+  for (const l of result.lines) {
+    const out = l.outputs.find((o) => o.item === item);
+    const main = GD.recipes[l.recipe].outputs[0].item;
+    const count = l.groups.reduce((a, g) => a + g.count, 0);
+    if (out) sources.push({ key: l.recipe, recipe: l.recipe, label: recipeName(l.recipe), sub: `${count}× ${buildingName(l.building)}${main !== item ? ' · Nebenprodukt' : ''}`, rate: out.rate });
+    const inp = l.inputs.find((i) => i.item === item);
+    if (inp) uses.push({ key: l.recipe, recipe: l.recipe, label: `${itemName(main)}`, sub: `${recipeName(l.recipe)} · ${count}× ${buildingName(l.building)}`, rate: inp.rate });
+  }
+  for (const o of result.outputs) if (o.item === item) uses.push({ key: 'out', label: 'Ziel des Plans', sub: 'geht raus, z. B. an den Weltraumaufzug', rate: o.rate });
+  const made = sources.reduce((a, x) => a + x.rate, 0);
+  const used = uses.reduce((a, x) => a + x.rate, 0);
+  if (made - used > 0.01) uses.push({ key: 'rest', label: 'Überschuss', sub: 'wird nicht verbraucht', rate: made - used });
+  uses.sort((a, b) => b.rate - a.rate);
+  sources.sort((a, b) => b.rate - a.rate);
+  const total = Math.max(made, used, 1e-9);
+
+  const List = ({ rows, empty, title }: { rows: typeof sources; empty: string; title: string }) => (
+    <div>
+      <div className="label" style={{ marginBottom: 'var(--s-2)' }}>{title}</div>
+      {rows.length === 0 && <div className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{empty}</div>}
+      <div className="stack" style={{ gap: 6 }}>
+        {rows.map((r) => {
+          const body = (
+            <>
+              <span className="usage-bar" style={{ width: `${(r.rate / total) * 100}%` }} aria-hidden="true" />
+              <span className="num usage-rate"><Rate value={r.rate} item={item} /></span>
+              <span style={{ minWidth: 0, flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={`${r.label} · ${r.sub}`}>
+                <span style={{ fontWeight: 500 }}>{r.label}</span>
+                <span className="muted" style={{ fontSize: 'var(--fs-caption)', marginLeft: 8 }}>{r.sub}</span>
+              </span>
+              <span className="num muted nowrap" style={{ marginLeft: 'auto', fontSize: 'var(--fs-caption)' }}>{fmt((r.rate / total) * 100, 0)} %</span>
+            </>
+          );
+          return r.recipe ? (
+            <button key={r.key} type="button" className="usage-item" onClick={() => onJump(r.recipe!, item)} title="Zu dieser Zeile springen">{body}</button>
+          ) : (
+            <div key={r.key} className="usage-item static">{body}</div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="usage">
+      <div className="row between" style={{ marginBottom: 'var(--s-3)' }}>
+        <span className="row" style={{ gap: 'var(--s-2)' }}>
+          <ItemIcon id={item} size="s" />
+          <strong style={{ fontWeight: 500 }}>{itemName(item)}</strong>
+          <span className="muted num">insgesamt <Rate value={made} item={item} /></span>
+        </span>
+        <button type="button" className="btn small ghost" onClick={onClose}>Schließen</button>
+      </div>
+      <div className="grid" style={{ gridTemplateColumns: '1fr 1.4fr', gap: 'var(--s-5)' }}>
+        <List rows={sources} title="Kommt von" empty="Wird in diesem Plan nicht hergestellt." />
+        <List rows={uses} title="Wird verwendet für" empty="Wird in diesem Plan nicht weiterverarbeitet." />
+      </div>
+    </div>
   );
 }

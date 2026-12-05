@@ -290,3 +290,20 @@ a { color: inherit; }
 .subtask-row.done input[type=text] { text-decoration: line-through; color: var(--text-muted); }
 .progress-mini { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progress-mini > i { display: block; height: 100%; background: var(--accent-edge); }
+/* Planer-Tabelle: Items anklicken zeigt Herkunft und Verwendung */
+.cell-btn { all: unset; cursor: pointer; display: block; border-radius: var(--r-s); }
+.cell-btn:hover .item-name, .cell-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cell-btn:focus-visible, .flow-btn:focus-visible, .usage-item:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 2px; }
+.flow-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-caption); padding: 2px 8px 2px 2px; margin-left: -2px; border-radius: 999px; }
+.flow-btn:hover { background: var(--surface-2); }
+.flow-btn.on { background: var(--accent); color: #1b1f00; }
+.flow-btn.on .muted { color: #3a4600; }
+tr.row-open > td { background: var(--surface-2); }
+tr.usage-row > td { background: var(--surface-2); padding: 0 var(--s-4) var(--s-4); }
+.usage { border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-l); padding: var(--s-4); }
+.usage-item { all: unset; position: relative; display: flex; align-items: center; gap: var(--s-3); padding: 6px 10px; border-radius: var(--r-s); overflow: hidden; cursor: pointer; }
+.usage-item.static { cursor: default; }
+.usage-item:not(.static):hover { background: var(--surface-2); }
+.usage-item > * { position: relative; }
+.usage-bar { position: absolute !important; left: 0; top: 0; bottom: 0; background: var(--accent-soft); border-radius: var(--r-s); }
+.usage-rate { min-width: 89px; font-weight: 500; }
