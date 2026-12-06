@@ -314,3 +314,5 @@ tr.usage-row > td { background: var(--surface-2); padding: 0 var(--s-4) var(--s-
 :root { --chain: #8a9a12; }
 [data-theme='dark'] { --chain: #d4ee5e; }
 .chain-banner { position: absolute; left: var(--s-3); top: var(--s-3); z-index: 2; display: flex; align-items: center; gap: var(--s-3); padding: 6px 6px 6px 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow-pop); font-size: var(--fs-caption); }
+.height-cut { position: absolute; right: var(--s-3); bottom: var(--s-3); display: flex; align-items: center; gap: var(--s-2); padding: 6px 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-caption); box-shadow: var(--shadow-pop); cursor: default; }
+.height-cut input[type=range] { width: 160px; accent-color: var(--text); }

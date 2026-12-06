@@ -84,7 +84,7 @@ export function extractMap(save: any): MapData {
   };
   const shapes: number[] = [];
   const lines: MapData['lines'] = { belt: [], pipe: [], rail: [], power: [], hyper: [] };
-  const powerPos = new Map<string, [number, number]>();
+  const powerPos = new Map<string, [number, number, number]>();
 
   for (const o of objects) {
     const cls = lastSeg(o.typePath);
@@ -99,24 +99,27 @@ export function extractMap(save: any): MapData {
         for (const inst of b.instances ?? []) {
           const tr = inst?.transform;
           if (!tr?.translation) continue;
-          shapes.push(k, dm(tr.translation.x), dm(tr.translation.y), yaw(tr.rotation));
+          shapes.push(k, dm(tr.translation.x), dm(tr.translation.y), yaw(tr.rotation), dm(tr.translation.z ?? 0));
         }
       }
       continue;
     }
     if (!t || !cls.startsWith('Build_')) continue;
-    if (powerPos.size < 1e6 && /PowerPole|PowerTower|PowerSwitch|Generator|PowerStorage/.test(cls)) powerPos.set(o.instanceName, [dm(t.x), dm(t.y)]);
+    if (powerPos.size < 1e6 && /PowerPole|PowerTower|PowerSwitch|Generator|PowerStorage/.test(cls)) powerPos.set(o.instanceName, [dm(t.x), dm(t.y), dm(t.z ?? 0)]);
 
     const spline = o.properties?.mSplineData?.values;
     if (Array.isArray(spline) && spline.length >= 2) {
       const layer = /Conveyor/.test(cls) ? 'belt' : /Pipeline|Pipe_/.test(cls) && !/Hyper/.test(cls) ? 'pipe' : /Railroad/.test(cls) ? 'rail' : /Hyper/.test(cls) ? 'hyper' : null;
       if (layer) {
-        const pts: number[] = [];
+        // Erster Wert: mittlere Höhe der Linie (für die Reihenfolge von unten nach oben)
+        const pts: number[] = [0];
+        let zs = 0;
         for (const p of spline) {
           const l = p?.properties?.Location?.value;
-          if (l) pts.push(dm(t.x + l.x), dm(t.y + l.y));
+          if (l) { pts.push(dm(t.x + l.x), dm(t.y + l.y)); zs += (t.z ?? 0) + (l.z ?? 0); }
         }
-        if (pts.length >= 4) lines[layer].push(pts);
+        pts[0] = dm(zs / Math.max(1, (pts.length - 1) / 2));
+        if (pts.length >= 5) lines[layer].push(pts);
         continue;
       }
     }
@@ -128,11 +131,11 @@ export function extractMap(save: any): MapData {
     }
     if (/^Build_(Foundation|Ramp|Wall|Pillar)/.test(cls)) {
       const s = lightweightShape(cls);
-      if (s) shapes.push(kindOf(cls, s.w, s.h, s.layer), dm(t.x), dm(t.y), yaw(o.transform.rotation));
+      if (s) shapes.push(kindOf(cls, s.w, s.h, s.layer), dm(t.x), dm(t.y), yaw(o.transform.rotation), dm(t.z ?? 0));
       continue;
     }
     const fp = FOOTPRINT.find(([re]) => re.test(cls));
-    if (fp) shapes.push(kindOf(cls, fp[1], fp[2], fp[3]), dm(t.x), dm(t.y), yaw(o.transform.rotation));
+    if (fp) shapes.push(kindOf(cls, fp[1], fp[2], fp[3]), dm(t.x), dm(t.y), yaw(o.transform.rotation), dm(t.z ?? 0));
   }
 
   // Stromleitungen: Anschlüsse -> Positionen der Masten/Gebäude
@@ -140,9 +143,9 @@ export function extractMap(save: any): MapData {
     .map(([a, b]) => {
       const pa = powerPos.get(a.split('.').slice(0, -1).join('.'));
       const pb = powerPos.get(b.split('.').slice(0, -1).join('.'));
-      return pa && pb ? [pa[0], pa[1], pb[0], pb[1]] : null;
+      return pa && pb ? [Math.max(pa[2], pb[2]), pa[0], pa[1], pb[0], pb[1]] : null;
     })
     .filter((x): x is number[] => !!x);
 
-  return { schema: 1, unit: 'dm', kinds, shapes, lines };
+  return { schema: 2, unit: 'dm', kinds, shapes, lines };
 }

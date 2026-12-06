@@ -17,7 +17,7 @@ import { fmt, fmtPct } from '../lib/format';
 import { useFactoryOverrides, useLatestSnapshot } from '../lib/hooks';
 import { Empty, Freshness, Notice } from '../components/ui';
 import { EMPTY_OVERRIDES } from '../shared/factories';
-import { MAP_IMAGE_BOUNDS, type MapData, type MapLayer } from '../shared/map';
+import { MAP_IMAGE_BOUNDS, lineOffset, shapeStride, type MapData, type MapLayer } from '../shared/map';
 import type { Machine } from '../shared/snapshot';
 import type { Factory } from '../lib/factories';
 import nodeData from '../data/resource-nodes.json';
@@ -37,7 +37,7 @@ const LAYERS: { key: LayerKey; label: string; on: boolean }[] = [
   { key: 'special', label: 'Sonstiges', on: true },
   { key: 'rail', label: 'Schienen', on: true },
   { key: 'hyper', label: 'Hypertubes', on: true },
-  { key: 'status', label: 'Maschinenstatus', on: true },
+  { key: 'status', label: 'Maschinenstatus', on: false },
   { key: 'nodes', label: 'Ressourcen-Nodes', on: false },
   { key: 'labels', label: 'Fabriknamen', on: true },
 ];
@@ -80,34 +80,55 @@ export function WorldMap() {
   );
 }
 
-interface Built { paths: Partial<Record<LayerKey | 'powerlines', Path2D>>; bounds: { minX: number; minY: number; maxX: number; maxY: number } }
+type Paths = Partial<Record<LayerKey | 'powerlines', Path2D>>;
+/** Höhenschicht: alles mit ähnlicher Höhe, von unten nach oben gezeichnet (wie von oben gesehen) */
+interface Band { level: number; paths: Paths }
+interface Built { bands: Band[]; bounds: { minX: number; minY: number; maxX: number; maxY: number }; zMin: number; zMax: number }
+
+/** Höhe einer Schicht in dm (4 m, typischer Abstand zwischen Etagen) */
+const BAND = 40;
 
 function buildPaths(map: MapData): Built {
-  const paths: Built['paths'] = {};
-  const path = (k: LayerKey | 'powerlines') => (paths[k] ??= new Path2D());
+  const bands = new Map<number, Paths>();
+  const path = (z: number, k: LayerKey | 'powerlines') => {
+    const level = Math.floor(z / BAND);
+    let b = bands.get(level);
+    if (!b) { b = {}; bands.set(level, b); }
+    return (b[k] ??= new Path2D());
+  };
   let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+  let zMin = Infinity; let zMax = -Infinity;
   const s = map.shapes;
-  for (let i = 0; i < s.length; i += 4) {
+  const stride = shapeStride(map);
+  for (let i = 0; i < s.length; i += stride) {
     const kind = map.kinds[s[i]];
     const x = s[i + 1]; const y = s[i + 2]; const a = (s[i + 3] * Math.PI) / 180;
+    const z = stride === 5 ? s[i + 4] : 0;
     const hw = (kind.w * 10) / 2; const hh = (kind.h * 10) / 2;
     const c = Math.cos(a); const sn = Math.sin(a);
-    const p = path(kind.layer);
+    const p = path(z, kind.layer);
     p.moveTo(x + -hw * c - -hh * sn, y + -hw * sn + -hh * c);
     p.lineTo(x + hw * c - -hh * sn, y + hw * sn + -hh * c);
     p.lineTo(x + hw * c - hh * sn, y + hw * sn + hh * c);
     p.lineTo(x + -hw * c - hh * sn, y + -hw * sn + hh * c);
     p.closePath();
     if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < zMin) zMin = z; if (z > zMax) zMax = z;
   }
+  const off = lineOffset(map);
   for (const layer of LINE_LAYERS) {
-    const p = path(layer === 'power' ? 'powerlines' : layer);
     for (const pts of map.lines[layer]) {
-      p.moveTo(pts[0], pts[1]);
-      for (let i = 2; i < pts.length; i += 2) p.lineTo(pts[i], pts[i + 1]);
+      const z = off ? pts[0] : 0;
+      const p = path(z, layer === 'power' ? 'powerlines' : layer);
+      p.moveTo(pts[off], pts[off + 1]);
+      for (let i = off + 2; i < pts.length; i += 2) p.lineTo(pts[i], pts[i + 1]);
     }
   }
-  return { paths, bounds: { minX: minX - 500, minY: minY - 500, maxX: maxX + 500, maxY: maxY + 500 } };
+  return {
+    bands: [...bands].sort((a, b) => a[0] - b[0]).map(([level, paths]) => ({ level, paths })),
+    bounds: { minX: minX - 500, minY: minY - 500, maxX: maxX + 500, maxY: maxY + 500 },
+    zMin: Number.isFinite(zMin) ? zMin / 10 : 0, zMax: Number.isFinite(zMax) ? zMax / 10 : 0,
+  };
 }
 
 /** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm) */
@@ -128,6 +149,9 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
   const tiles = useRef(new Map<string, HTMLImageElement | null>());
   const [tick, setTick] = useState(0);
   const [theme, setTheme] = useState(document.documentElement.dataset.theme);
+  /** Höhenschnitt in Metern: nur Bauten bis zu dieser Höhe zeigen (null = alles) */
+  const [maxZ, setMaxZ] = useState<number | null>(null);
+  const visible = (m: Machine) => maxZ === null || m.pos.z <= maxZ + 2;
 
   useEffect(() => {
     const img = new Image();
@@ -146,8 +170,17 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     const k = Math.min(size.w / (b.maxX - b.minX), size.h / (b.maxY - b.minY));
     setView({ k, x: (size.w - (b.maxX - b.minX) * k) / 2 - b.minX * k, y: (size.h - (b.maxY - b.minY) * k) / 2 - b.minY * k });
   };
+  // Startansicht aus der Adresse (?x=…&y=… in Metern, &z= Pixel pro Meter), sonst alles zeigen
+  const fromUrl = () => {
+    const q = new URLSearchParams(window.location.search);
+    const x = Number(q.get('x')); const y = Number(q.get('y')); const z = Number(q.get('z') || 1);
+    if (!q.has('x') || !q.has('y') || !Number.isFinite(x + y + z)) return false;
+    const k = z / 10;
+    setView({ k, x: size.w / 2 - x * 10 * k, y: size.h / 2 - y * 10 * k });
+    return true;
+  };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!view) fit(); }, [size, built]);
+  useEffect(() => { if (!view && !fromUrl()) fit(); }, [size, built]);
 
   useEffect(() => {
     const c = canvas.current;
@@ -157,7 +190,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     c.height = size.h * dpr;
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#1d2b33'; // Meer außerhalb der Grafik
+    ctx.fillStyle = '#4b7179'; // Meer außerhalb der Grafik, gleiche Farbe wie das Wasser am Kartenrand
     ctx.fillRect(0, 0, size.w, size.h);
     ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
     const B = MAP_IMAGE_BOUNDS;
@@ -188,38 +221,43 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
       }
     }
     const px = 1 / view.k; // 1 Bildschirmpixel in Weltkoordinaten
-    const fill = (k: LayerKey, color: string, alpha = 1, stroke?: string) => {
-      const p = built.paths[k];
-      if (!p || !layers[k]) return;
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = color;
-      ctx.fill(p);
-      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = px; ctx.stroke(p); }
-      ctx.globalAlpha = 1;
-    };
-    const line = (k: LayerKey | 'powerlines', color: string, width: number, dash?: number[]) => {
-      const p = built.paths[k];
-      if (!p || !layers[k]) return;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(width, px);
-      ctx.setLineDash(dash ? dash.map((d) => d * px) : []);
-      ctx.stroke(p);
-      ctx.setLineDash([]);
-    };
-    // Farben angelehnt ans Spiel: Beton-Fundamente, FICSIT-Orange für Maschinen
-    fill('foundation', '#cfcdc4', 0.92, 'rgba(60,60,55,0.35)');
-    fill('wall', '#8f8c82', 0.95);
-    line('rail', '#2a2a28', 12);
-    line('belt', '#3b3b38', 10);
-    line('pipe', '#e8833a', 8);
-    line('hyper', '#69b7e0', 8, [6, 4]);
-    fill('logistics', '#5e5e5a', 1);
-    fill('special', '#a99bd6', 0.95, '#3b3366');
-    fill('power', '#f2c94c', 0.95, '#5a4610');
-    fill('extraction', '#b07a3c', 0.95, '#3d2a12');
-    fill('production', '#f39a3d', 1, '#4a2a08');
-    fill('roof', '#b6b3aa', 0.55);
-    line('powerlines', '#f7e463', 2);
+    const cutLevel = maxZ === null ? Infinity : Math.floor((maxZ * 10) / BAND);
+    for (const band of built.bands) {
+      if (band.level > cutLevel) break;
+      const P = band.paths;
+      const fill = (k: LayerKey, color: string, alpha = 1, stroke?: string) => {
+        const p = P[k];
+        if (!p || !layers[k]) return;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = color;
+        ctx.fill(p);
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = px; ctx.stroke(p); }
+        ctx.globalAlpha = 1;
+      };
+      const line = (k: LayerKey | 'powerlines', color: string, width: number, dash?: number[]) => {
+        const p = P[k];
+        if (!p || !layers[k === 'powerlines' ? 'powerlines' : k]) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(width, px);
+        ctx.setLineDash(dash ? dash.map((d) => d * px) : []);
+        ctx.stroke(p);
+        ctx.setLineDash([]);
+      };
+      // Farben angelehnt ans Spiel: Beton-Fundamente, FICSIT-Orange für Maschinen
+      fill('foundation', '#cfcdc4', 1, 'rgba(60,60,55,0.35)');
+      fill('wall', '#8f8c82', 1);
+      line('rail', '#2a2a28', 12);
+      line('belt', '#3b3b38', 10);
+      line('pipe', '#e8833a', 8);
+      line('hyper', '#69b7e0', 8, [6, 4]);
+      fill('logistics', '#5e5e5a', 1);
+      fill('special', '#a99bd6', 0.95, '#3b3366');
+      fill('power', '#f2c94c', 1, '#5a4610');
+      fill('extraction', '#b07a3c', 1, '#3d2a12');
+      fill('production', '#f39a3d', 1, '#4a2a08');
+      fill('roof', '#b6b3aa', 0.85);
+      line('powerlines', '#f7e463', 2);
+    }
     if (layers.nodes) {
       const ring: Record<string, string> = { impure: css('--danger-ink'), normal: css('--warn-ink'), pure: css('--accent-edge') };
       const r = Math.max(60, 3 * px);
@@ -237,6 +275,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
       const colors: Record<string, string> = { running: css('--accent-edge'), missingInput: css('--warn-ink'), outputFull: css('--line-strong'), unknown: css('--line-strong') };
       const r = Math.max(12, 3 * px);
       for (const m of machines) {
+        if (!visible(m)) continue;
         ctx.fillStyle = colors[m.status] ?? css('--danger-ink');
         ctx.beginPath();
         ctx.arc(m.pos.x * 10, m.pos.y * 10, r, 0, Math.PI * 2);
@@ -275,7 +314,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         ctx.fillText(f.name, sx, sy);
       }
     }
-  }, [built, view, size, layers, machines, factories, picked, bg, theme, tick]);
+  }, [built, view, size, layers, machines, factories, picked, bg, theme, tick, maxZ]);
 
   const pick = (sx: number, sy: number) => {
     if (!view) return;
@@ -284,6 +323,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     let best: Machine | null = null;
     let bd = (18 / view.k) ** 2;
     for (const m of machines) {
+      if (!visible(m)) continue;
       const d = (m.pos.x * 10 - wx) ** 2 + (m.pos.y * 10 - wy) ** 2;
       if (d < bd) { bd = d; best = m; }
     }
@@ -292,7 +332,9 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
 
   const [full, setFull] = useFullscreen();
   const refit = useRef(false);
-  useEffect(() => { refit.current = true; }, [full]);
+  const lastFull = useRef(full);
+  // Nur nach dem Umschalten der Großansicht neu einpassen, nicht beim ersten Anzeigen
+  useEffect(() => { if (lastFull.current !== full) { lastFull.current = full; refit.current = true; } }, [full]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (refit.current && view) { refit.current = false; fit(); } }, [size]);
   useWheelZoom(wrap, (e) => { const r = wrap.current!.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top); });
@@ -332,6 +374,15 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
           <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
         </div>
         {view && <ScaleBar k={view.k} />}
+        {built.zMax - built.zMin > 8 && (
+          <label className="height-cut" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+            <span>Höhe bis</span>
+            <input type="range" min={Math.floor(built.zMin)} max={Math.ceil(built.zMax)} step={4}
+              value={maxZ ?? Math.ceil(built.zMax)} aria-label="Bauten bis zu dieser Höhe zeigen"
+              onChange={(e) => { const v = Number(e.target.value); setMaxZ(v >= Math.ceil(built.zMax) ? null : v); }} />
+            <span className="num" style={{ minWidth: 55, textAlign: 'right' }}>{maxZ === null ? 'alles' : `${fmt(maxZ, 0)} m`}</span>
+          </label>
+        )}
         {picked && (
           <div className="card" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} style={{ position: 'absolute', left: 'var(--s-3)', top: 'var(--s-3)', padding: 'var(--s-4)', width: 300, boxShadow: 'var(--shadow-pop)', cursor: 'default' }}>
             <div style={{ fontWeight: 500 }}>{buildingName(picked.building)}</div>

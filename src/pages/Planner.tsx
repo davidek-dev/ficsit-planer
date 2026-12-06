@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Calculator, Copy, FileDown, Plus, Rocket, Save, Trash2, X } from 'lucide-react';
+import { Calculator, Copy, Plus, Rocket, Save, Trash2, X } from 'lucide-react';
 import { GD, alternateRecipeIds, defaultRecipeIds, itemName, recipeName } from '../calc/gamedata';
 import type { Objective, PlanFailure, PlanInput, PlanResult } from '../calc/planner';
 import { PHASES } from '../data/phases';
@@ -18,7 +18,7 @@ import { ItemPicker } from '../components/ItemPicker';
 import { PasswordDialog } from '../components/PasswordDialog';
 import { Empty, Freshness, ItemIcon, Notice, Segment, Switch } from '../components/ui';
 import { PlanResultView, type AlternateTip } from '../planner/PlanResultView';
-import { elevatorPlan, emptyPlan, phase5ImportPlan, scoreOf, unlockedRecipes } from '../planner/drafts';
+import { elevatorPlan, emptyPlan, scoreOf, unlockedRecipes } from '../planner/drafts';
 import type { ChecklistEntry, FactoryStatus, SavedPlan } from '../shared/plan';
 
 const OBJECTIVES: { value: Objective; label: string }[] = [
@@ -107,8 +107,6 @@ export function PlannerPage() {
     if (id) withLogin(() => void save(next)); else setDirty(true);
   };
 
-  const hasImport = plans?.some((p) => p.origin === 'import:phase5');
-
   return (
     <div className="page">
       <header className="page-head">
@@ -123,11 +121,6 @@ export function PlannerPage() {
         <div className="row" style={{ gap: 'var(--s-3)', alignItems: 'center' }}>
           <Link to="/planer?vorlage=aufzug" className="btn lime"><Rocket aria-hidden="true" />Nächste Aufzugphase</Link>
           <Link to="/planer" className="btn"><Plus aria-hidden="true" />Leerer Plan</Link>
-          {plans && !hasImport && (
-            <button className="btn" onClick={() => withLogin(() => void save(phase5ImportPlan(getSettings().userName || 'Unbekannt')))}>
-              <FileDown aria-hidden="true" />Euren Phase-5-Plan importieren
-            </button>
-          )}
           <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--line)', margin: '0 var(--s-2)' }} aria-hidden="true" />
           <div className="row plan-strip" style={{ gap: 'var(--s-2)', overflowX: 'auto', flex: 1, minWidth: 0, paddingBottom: 2 }}>
             {plans === undefined ? <span className="muted">Lade Pläne …</span> : plans.length === 0 ? (
