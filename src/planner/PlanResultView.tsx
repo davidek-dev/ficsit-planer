@@ -3,9 +3,9 @@
  * Baumaterial und Aufgaben.
  */
 import { Fragment, useState } from 'react';
-import { Boxes, Gem, Plug, Sparkles, Wrench } from 'lucide-react';
-import { GD, buildingName, itemName, recipeName } from '../calc/gamedata';
-import type { PlanResult } from '../calc/planner';
+import { Boxes, Gem, Plug, Sparkles, Wrench, Zap } from 'lucide-react';
+import { GD, buildingName, itemName, powerAt, recipeName } from '../calc/gamedata';
+import { splitClock, type PlanResult } from '../calc/planner';
 import { PURITY_LABEL } from '../data/resources';
 import { fmt, fmtMW, fmtPct } from '../lib/format';
 import { PLAYERS } from '../lib/settings';
@@ -21,8 +21,10 @@ type Tab = 'diagram' | 'table' | 'raw' | 'byproducts' | 'materials' | 'checklist
 
 export interface AlternateTip { recipe: string; gain: number }
 
-export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId, locked }: {
+export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId, locked, onToggleShards }: {
   locked?: Set<string>;
+  /** Power Shards für eine Rezeptzeile ein- oder ausschalten */
+  onToggleShards?: (recipe: string, on: boolean) => void;
   snapshot: Snapshot | null;
   factories: Factory[];
   planId?: string;
@@ -126,7 +128,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
                     onClick={() => toggleUsage(l.recipe, GD.recipes[l.recipe].outputs[0].item)}><ItemCell id={GD.recipes[l.recipe].outputs[0].item} sub={<>{GD.recipes[l.recipe].alternate ? <span className="badge plan">Alternativ</span> : buildingName(l.building)}{locked?.has(l.recipe) && <span className="badge bad" style={{ marginLeft: 4 }}>gesperrt</span>}</>} /></button>
                     {GD.recipes[l.recipe].alternate && <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginLeft: 47 }}>{recipeName(l.recipe)} · {buildingName(l.building)}</div>}
                   </td>
-                  <td><GroupText line={l} /></td>
+                  <td><GroupText line={l} />{onToggleShards && <ShardToggle line={l} onToggle={(on) => onToggleShards(l.recipe, on)} />}</td>
                   <td><Flows flows={l.inputs} active={usage?.recipe === l.recipe ? usage.item : undefined} onPick={(item) => toggleUsage(l.recipe, item)} /></td>
                   <td><Flows flows={l.outputs} active={usage?.recipe === l.recipe ? usage.item : undefined} onPick={(item) => toggleUsage(l.recipe, item)} /></td>
                   <td className="r nowrap">{fmt(l.power, 0)} MW</td>
@@ -244,10 +246,40 @@ function GroupText({ line }: { line: PlanResult['lines'][number] }) {
         <span key={i} className="num nowrap">
           <strong style={{ fontWeight: 500 }}>{g.count}×</strong> {buildingName(line.building)} bei {fmt(g.clock, 4)} %
           {g.sloops > 0 && <span className="badge ok" style={{ marginLeft: 6 }}>{g.sloops} Somersloops</span>}
-          {g.shards > 0 && <span className="badge neutral" style={{ marginLeft: 6 }}>{g.shards} Shards</span>}
+          {g.shards > 0 && <span className="badge neutral" style={{ marginLeft: 6 }} title={`${g.shards} Power Shards je Gebäude`}>je {g.shards} Shards</span>}
         </span>
       ))}
     </span>
+  );
+}
+
+/**
+ * Power Shards je Zeile: zeigt vorab, was das Übertakten bringt (weniger Gebäude) und kostet
+ * (Shards, Strom). Taktrate und Anzahl rechnet der Planer beim Umschalten selbst aus.
+ */
+function ShardToggle({ line, onToggle }: { line: PlanResult['lines'][number]; onToggle: (on: boolean) => void }) {
+  if (line.plain < 1e-6) return null;
+  const r = GD.recipes[line.recipe];
+  const sum = (gs: ReturnType<typeof splitClock>) => ({
+    count: gs.reduce((a, g) => a + g.count, 0),
+    shards: gs.reduce((a, g) => a + g.count * g.shards, 0),
+    power: gs.reduce((a, g) => a + g.count * powerAt(r, g.clock / 100, 1), 0),
+  });
+  const off = sum(splitClock(line.plain, false));
+  const on = sum(splitClock(line.plain, true));
+  const saves = off.count - on.count;
+  if (!line.shards && saves <= 0) return null; // Übertakten bringt hier nichts
+  const hint = line.shards
+    ? `Ohne Shards: ${off.count} Gebäude, ${fmt(Math.abs(on.power - off.power), 0)} MW weniger Strom.`
+    : `${on.count} statt ${off.count} Gebäude, ${on.shards} Shards, ${fmt(on.power - off.power, 0)} MW mehr Strom.`;
+  return (
+    <div className="shard-toggle">
+      <button type="button" className={`flow-btn ${line.shards ? 'on' : ''}`} aria-pressed={line.shards} onClick={() => onToggle(!line.shards)}
+        title={line.shards ? 'Power Shards für diese Zeile ausschalten' : 'Diese Zeile mit Power Shards übertakten'}>
+        <Zap aria-hidden="true" size={14} />{line.shards ? `Mit Shards · ${on.shards} Stück` : 'Mit Shards übertakten'}
+      </button>
+      <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{hint}</span>
+    </div>
   );
 }
 

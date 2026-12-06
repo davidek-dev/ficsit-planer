@@ -86,16 +86,17 @@ export function elevatorStatus(s: Snapshot, balances: ItemBalance[]): ElevatorSt
   return { phase: phase.phase, done: false, parts, progress, minutes: Math.max(...parts.map((p) => p.minutes)) };
 }
 
-export interface GridSummary { id: number; production: number; consumption: number; capacity: number; fuseTripped: boolean }
+export interface GridSummary { id: number; production: number; boost: number; consumption: number; capacity: number; fuseTripped: boolean }
 export function powerSummary(s: Snapshot) {
   const grids: GridSummary[] = s.circuits
     .filter((c) => c.production > 0 || c.consumption > 0)
-    .map((c) => ({ id: c.id, production: c.production, consumption: c.consumption, capacity: c.batteryCapacity, fuseTripped: c.fuseTripped }))
+    .map((c) => ({ id: c.id, production: c.production + (c.boost ?? 0), boost: c.boost ?? 0, consumption: c.consumption, capacity: c.batteryCapacity, fuseTripped: c.fuseTripped }))
     .sort((a, b) => b.consumption - a.consumption);
   return {
     production: grids.reduce((a, g) => a + g.production, 0),
     consumption: grids.reduce((a, g) => a + g.consumption, 0),
     capacity: grids.reduce((a, g) => a + g.capacity, 0),
+    boost: grids.reduce((a, g) => a + g.boost, 0),
     grids,
   };
 }

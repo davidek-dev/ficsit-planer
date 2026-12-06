@@ -28,8 +28,10 @@ export interface PlanInput {
   recipes: string[];
   /** Verfügbare Somersloops für diesen Plan (0 = keine) */
   sloops: number;
-  /** Power Shards zum Übertakten nutzen */
+  /** Power Shards zum Übertakten nutzen (Standard für alle Zeilen) */
   useShards: boolean;
+  /** Abweichung je Rezeptzeile: true = mit Shards übertakten, false = ohne */
+  shardOverrides?: Record<string, boolean>;
   /** Erz-Umwandlung im Konverter erlauben (z. B. Bauxit aus Kupfererz) */
   allowOreConversion?: boolean;
   /** Auch noch nicht freigeschaltete Standardrezepte nutzen (für Pläne der nächsten Stufe) */
@@ -51,6 +53,10 @@ export interface RecipeLine {
   recipe: string; building: string;
   /** Gebäude-Äquivalente bei 100 % (Kommazahl) */
   machines: number;
+  /** Davon ohne Somersloops (dieser Teil lässt sich mit Shards übertakten) */
+  plain: number;
+  /** Diese Zeile wird mit Power Shards übertaktet */
+  shards: boolean;
   groups: BuildingGroup[];
   power: number;
   inputs: { item: string; rate: number }[];
@@ -303,15 +309,16 @@ function interpret(input: PlanInput, vars: VarIndex, sol: LpSolution): PlanResul
         power += grp.count * powerAt(r, grp.clock / 100, 2);
       }
     }
+    const useShards = input.shardOverrides?.[id] ?? input.useShards;
     if (x > EPS) {
-      for (const grp of splitClock(x, input.useShards)) {
+      for (const grp of splitClock(x, useShards)) {
         groups.push({ ...grp, sloops: 0 });
         shardsUsed += grp.count * grp.shards;
         power += grp.count * powerAt(r, grp.clock / 100, 1);
       }
     }
     lines.push({
-      recipe: id, building: r.building, machines: x + a, groups, power,
+      recipe: id, building: r.building, machines: x + a, plain: x, shards: useShards && x > EPS, groups, power,
       inputs: pm.inputs.map((i) => ({ item: i.item, rate: i.rate * (x + a) })),
       outputs: pm.outputs.map((o) => ({ item: o.item, rate: o.rate * (x + 2 * a) })),
     });

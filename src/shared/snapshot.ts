@@ -57,9 +57,12 @@ export interface Generator {
 
 export interface Circuit {
   id: number;
-  /** MW, aus Gebäuden berechnet: maximale Leistung der Generatoren (Kapazität) */
+  /** MW: Leistung der laufenden Generatoren (inkl. Alien Power Augmenter), ohne Boost */
   production: number;
+  /** MW: aktueller Verbrauch aller Gebäude im Netz zum Zeitpunkt des Speicherns */
   consumption: number;
+  /** MW: zusätzliche Leistung durch Strom-Boost (Alien Power Augmenter) */
+  boost?: number;
   /** Batterien und maximale Kapazität */
   batteryCapacity: number;
   fuseTripped: boolean;

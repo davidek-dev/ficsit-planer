@@ -125,7 +125,12 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
               </div>
             ))}
           </div>
-          {power.capacity > 0 && <p className="muted" style={{ margin: 'var(--s-3) 0 0', fontSize: 'var(--fs-caption)' }}>Batteriekapazität {fmt(power.capacity, 0)} MWh</p>}
+          {(power.capacity > 0 || power.boost > 0) && (
+            <p className="muted" style={{ margin: 'var(--s-3) 0 0', fontSize: 'var(--fs-caption)' }}>
+              {[power.boost > 0 && `inkl. Strom-Boost ${fmtMW(power.boost)}`, power.capacity > 0 && `Batteriekapazität ${fmt(power.capacity, 0)} MWh`].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          <p className="muted" style={{ margin: 'var(--s-2) 0 0', fontSize: 'var(--fs-caption)' }}>Verbrauch zum Zeitpunkt des Speicherns, Netze getrennt wie im Spiel.</p>
         </article>
       </section>
 

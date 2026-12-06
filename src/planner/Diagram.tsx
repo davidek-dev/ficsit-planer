@@ -2,7 +2,7 @@
  * Produktionsbaum als Diagramm: Rohstoffe links, Endprodukte rechts.
  * Jeder Knoten zeigt das Gebäude (Anzahl, Taktrate) und was es herstellt.
  * Startlayout mit dagre; Knoten lassen sich verschieben, der Hintergrund zieht die Ansicht,
- * das Mausrad zoomt.
+ * das Mausrad zoomt. Hover hebt die nachfolgende Baukette hervor, Klick hält sie fest.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { FullscreenBackdrop, FullscreenButton, useFullscreen, useWheelZoom } from '../lib/viewport';
@@ -21,6 +21,22 @@ type Kind = 'raw' | 'recipe' | 'out' | 'in';
 type Drag =
   | { kind: 'view'; sx: number; sy: number; vx: number; vy: number }
   | { kind: 'node'; id: string; sx: number; sy: number; nx: number; ny: number };
+
+/** Alles, was von einem Knoten abhängt: Knoten und Kanten entlang der Pfeilrichtung */
+function downstreamOf(start: string, edges: PlanResult['edges']) {
+  const nodes = new Set([start]);
+  const used = new Set<number>();
+  const stack = [start];
+  while (stack.length) {
+    const n = stack.pop()!;
+    edges.forEach((e, i) => {
+      if (e.from !== n) return;
+      used.add(i);
+      if (!nodes.has(e.to)) { nodes.add(e.to); stack.push(e.to); }
+    });
+  }
+  return { nodes, edges: used };
+}
 
 export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<string> }) {
   const layout = useMemo(() => {
@@ -83,6 +99,20 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
     setView({ k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k });
   };
 
+  // Baukette: Hover hebt leicht hervor, Klick hält fest (erneuter Klick, Klick daneben oder Esc hebt auf)
+  const [hover, setHover] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const active = pinned ?? hover;
+  const chain = useMemo(() => (active ? downstreamOf(active, result.edges) : null), [active, result]);
+  useEffect(() => { setPinned(null); setHover(null); }, [result]);
+  useEffect(() => {
+    if (!pinned) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setPinned(null); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [pinned]);
+  const dim = (inChain: boolean) => (!chain || inChain ? 1 : pinned ? 0.14 : 0.4);
+
   const onDown = (e: RPointerEvent) => {
     if ((e.target as Element).closest('button')) return;
     const id = (e.target as Element).closest('[data-node]')?.getAttribute('data-node');
@@ -103,9 +133,19 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
       setPos((p) => ({ ...p, [d.id]: { x: d.nx + dx / k, y: d.ny + dy / k } }));
     }
   };
-  const onUp = () => { drag.current = null; };
+  const onUp = (e: RPointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 4) return; // war ein Ziehen
+    if (d.kind === 'node') setPinned((p) => (p === d.id ? null : d.id));
+    else setPinned(null);
+  };
 
   const lineMap = useMemo(() => new Map(result.lines.map((l) => [l.recipe, l])), [result]);
+  const nodeLabel = (id: string) => {
+    const [k, ref] = id.split(/:(.+)/);
+    return k === 'recipe' ? itemName(GD.recipes[ref]?.outputs[0]?.item ?? ref) : itemName(ref);
+  };
   const lang = getLang();
 
   return (
@@ -113,7 +153,7 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
     <FullscreenBackdrop full={full} onClose={() => setFull(false)} />
     <div
       className={`diagram ${full ? 'fullscreen' : ''}`} ref={box}
-      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; }}
       role="img" aria-label="Produktionsbaum. Die gleichen Angaben stehen in der Tabelle."
     >
       <div className="diagram-tools">
@@ -124,10 +164,19 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
         <button className="btn small" onClick={focusOutputs}>Zu den Endprodukten</button>
         <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
       </div>
+      {pinned && (
+        <div className="chain-banner" role="status">
+          <span>Baukette ab <strong>{nodeLabel(pinned)}</strong> · {chain ? chain.nodes.size - 1 : 0} abhängige Schritte</span>
+          <button className="btn small" onClick={() => setPinned(null)}>Markierung aufheben</button>
+        </div>
+      )}
       <svg width="100%" height="100%">
         <defs>
           <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M1 1L9 5L1 9" fill="none" stroke="var(--line-strong)" strokeWidth="1.5" strokeLinecap="round" />
+          </marker>
+          <marker id="arr-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M1 1L9 5L1 9" fill="none" stroke="var(--chain)" strokeWidth="2" strokeLinecap="round" />
           </marker>
         </defs>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
@@ -145,9 +194,10 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
             const fluid = GD.items[e.item]?.form !== 'solid';
             const tier = (fluid ? GD.pipes : GD.belts).find((t) => t.id === e.transport.id);
             const tierLabel = tier ? `${e.transport.count > 1 ? `${e.transport.count}× ` : ''}${tier.name[lang].replace(/^(Förderband|Conveyor Belt) /, '').replace(/^Pipeline /, 'Rohr ')}` : '';
+            const on = !!chain?.edges.has(i);
             return (
-              <g key={i}>
-                <path d={`M${x1} ${y1} C${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`} fill="none" stroke="var(--line-strong)" strokeWidth={1.5} strokeDasharray={fluid ? '5 4' : undefined} markerEnd="url(#arr)" />
+              <g key={i} style={{ opacity: dim(on), transition: 'opacity 150ms' }}>
+                <path d={`M${x1} ${y1} C${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`} fill="none" stroke={on ? 'var(--chain)' : 'var(--line-strong)'} strokeWidth={on ? 3 : 1.5} strokeDasharray={fluid ? '5 4' : undefined} markerEnd={on ? 'url(#arr-on)' : 'url(#arr)'} />
                 <foreignObject x={mx - 110} y={my - 12} width={220} height={24} style={{ overflow: 'visible', pointerEvents: 'none' }}>
                   <div style={{ display: 'flex', justifyContent: 'center' }}>
                     <span style={{ display: 'inline-flex', gap: 5, alignItems: 'center', background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: 999, padding: '1px 8px', fontSize: 11, whiteSpace: 'nowrap' }}>
@@ -166,7 +216,10 @@ export function Diagram({ result, locked }: { result: PlanResult; locked?: Set<s
             const [kindRaw, ref] = id.split(/:(.+)/);
             const kind = kindRaw as Kind;
             return (
-              <g key={id} transform={`translate(${p.x} ${p.y})`} data-node={id} style={{ cursor: 'move' }}>
+              <g key={id} transform={`translate(${p.x} ${p.y})`} data-node={id} style={{ cursor: 'pointer', opacity: dim(!!chain?.nodes.has(id)), transition: 'opacity 150ms' }}
+                onPointerEnter={() => { if (!drag.current) setHover(id); }} onPointerLeave={() => setHover((h) => (h === id ? null : h))}>
+                {active === id && <rect x={-5} y={-5} width={W + 10} height={H + 10} rx={26} fill="none" stroke="var(--chain)" strokeWidth={pinned ? 3 : 2} />}
+                {active !== id && chain?.nodes.has(id) && <rect x={-3} y={-3} width={W + 6} height={H + 6} rx={24} fill="none" stroke="var(--chain)" strokeWidth={1.5} strokeOpacity={0.7} />}
                 <rect className={`node-card ${kind === 'out' ? 'target' : kind === 'raw' || kind === 'in' ? 'raw' : ''}`} width={W} height={H} rx={21} strokeWidth={1} />
                 <foreignObject x={0} y={0} width={W} height={H} style={{ pointerEvents: 'none' }}>
                   <NodeBody kind={kind} refId={ref} result={result} line={kind === 'recipe' ? lineMap.get(ref) : undefined} locked={kind === 'recipe' && !!locked?.has(ref)} />

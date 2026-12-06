@@ -3,10 +3,11 @@
  * /api/plans/:id   GET  Plan lesen (mit ETag)
  * /api/plans/:id   PUT  Plan anlegen oder ändern (Gruppenpasswort).
  *                       Mit If-Match nur speichern, wenn niemand zwischendurch geändert hat (sonst 409).
- * /api/plans/:id   DELETE Plan löschen (Gruppenpasswort)
+ * /api/plans/:id   DELETE Plan löschen (Gruppenpasswort), samt seinen Aufgaben auf dem Board
  */
 import type { Config, Context } from '@netlify/functions';
 import { isSavedPlan, planMeta, type PlanMeta, type SavedPlan } from '../../src/shared/plan';
+import { EMPTY_BOARD, type Board } from '../../src/shared/board';
 import { authorOf, fail, handle, json, readJsonBody, requirePassword, store, updateJson, ifVersionOf, versionHeaders } from '../lib/http';
 
 const INDEX = 'index';
@@ -32,6 +33,8 @@ export default handle(async (req: Request, context: Context) => {
   if (req.method === 'DELETE') {
     await s.delete(`plan/${id}`);
     await updateJson<PlanMeta[]>(s, INDEX, [], (cur) => cur.filter((m) => m.id !== id));
+    // Aufgaben des Plans (Epic) auf dem Board mitlöschen
+    await updateJson<Board>(store('board'), 'board', EMPTY_BOARD, (b) => ({ cards: (b.cards ?? []).filter((c) => c.planId !== id) }));
     return json({ ok: true });
   }
 

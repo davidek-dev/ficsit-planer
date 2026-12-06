@@ -108,9 +108,23 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
     for (const m of val(o, 'mComponents') ?? []) {
       if (m?.pathName) circuitOf.set(m.pathName.split('.').slice(0, -1).join('.'), id);
     }
-    circuits.set(id, { id, production: 0, consumption: 0, batteryCapacity: 0, fuseTripped: !!val(o, 'mIsFuseTriggered') });
+    circuits.set(id, { id, production: 0, consumption: 0, boost: 0, batteryCapacity: 0, fuseTripped: !!val(o, 'mIsFuseTriggered') });
   }
   const circuitFor = (o: Obj) => circuitOf.get(o.instanceName);
+
+  // Tatsächliche Strom-Werte je Gebäude aus dem Spielstand (FGPowerInfoComponent):
+  // mTargetConsumption = aktueller Verbrauch, mDynamicProductionCapacity/mBaseProduction = Erzeugung
+  const powerInfo = new Map<string, { cons: number; prod: number }>();
+  for (const o of objects) {
+    if (!o.typePath.endsWith('FGPowerInfoComponent')) continue;
+    const owner = (o as any).parentEntityName || o.instanceName.replace(/\.[^.]+$/, '');
+    powerInfo.set(owner, {
+      cons: num(o, 'mTargetConsumption', 0),
+      prod: num(o, 'mDynamicProductionCapacity', 0) + num(o, 'mBaseProduction', 0),
+    });
+  }
+  /** Strom-Boost je Netz (Alien Power Augmenter: 10 %, mit Alien Power Matrix 30 %) */
+  const boostPct = new Map<number, number>();
 
   const machines: Machine[] = [];
   const extractors: Extractor[] = [];
@@ -178,9 +192,20 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
       } else {
         fuel = lastSeg(ref(o, 'mCurrentFuelClass')) || inventoryItems(comp(o, 'mFuelInventory'))[0]?.item || null;
         const hasFuel = num(o, 'mCurrentFuelAmount', 0) > 0 || inventoryItems(comp(o, 'mFuelInventory')).length > 0;
-        power = hasFuel ? (building.powerProduction ?? 0) * Math.pow(clock, 1 / building.powerExponent) : 0;
+        // Seit 1.0 steigt die Leistung von Generatoren linear mit der Taktrate
+        power = hasFuel ? (building.powerProduction ?? 0) * clock : 0;
       }
+      const info = powerInfo.get(o.instanceName);
+      if (info && info.prod > 0) power = info.prod;
+      else if (info && cls !== 'Build_GeneratorGeoThermal_C') power = 0; // läuft gerade nicht
       generators.push({ id: shortId(o.instanceName), building: cls, fuel, clock, power, circuit: circuitFor(o), pos: posOf(o) });
+      continue;
+    }
+
+    if (cls === 'Build_AlienPowerBuilding_C') {
+      const id = circuitFor(o);
+      const fueled = num(o, 'mCurrentFuelAmount', 0) > 0 || inventoryItems(comp(o, 'mFuelInventory')).length > 0;
+      if (id !== undefined) boostPct.set(id, (boostPct.get(id) ?? 0) + (fueled ? 0.3 : 0.1));
       continue;
     }
 
@@ -244,6 +269,23 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
     const c = id === undefined ? undefined : circuits.get(id);
     if (c) c[key] += v;
   };
+  if (powerInfo.size > 0) {
+    // Echte Werte aus dem Spielstand: alle Verbraucher (auch Pumpen, Bahnhöfe, Lampen) und Erzeuger
+    for (const [owner, info] of powerInfo) {
+      const id = circuitOf.get(owner);
+      add(id, 'consumption', info.cons);
+      add(id, 'production', info.prod);
+    }
+  } else {
+    estimatePower();
+  }
+  for (const [id, pct] of boostPct) {
+    const c = circuits.get(id);
+    if (c) c.boost = c.production * pct;
+  }
+
+  /** Ältere Spielstände ohne Strom-Infos: aus den Gebäuden schätzen */
+  function estimatePower() {
   for (const g of generators) add(g.circuit, 'production', g.power);
   for (const m of machines) {
     if (m.status === 'paused' || m.status === 'noRecipe') continue;
@@ -258,6 +300,7 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
     const b = GD.buildings[e.building];
     const base = b?.kind === 'well' ? 0 : b?.power ?? 0;
     add(e.circuit, 'consumption', base * Math.pow(e.clock, b?.powerExponent ?? 1.321929) * (e.productivity ?? 1));
+  }
   }
 
   if (unlockedRecipes.length === 0) warnings.push('Freigeschaltete Rezepte wurden nicht gefunden, der Planer nutzt die Standardrezepte.');

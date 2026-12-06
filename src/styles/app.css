@@ -307,3 +307,10 @@ tr.usage-row > td { background: var(--surface-2); padding: 0 var(--s-4) var(--s-
 .usage-item > * { position: relative; }
 .usage-bar { position: absolute !important; left: 0; top: 0; bottom: 0; background: var(--accent-soft); border-radius: var(--r-s); }
 .usage-rate { min-width: 89px; font-weight: 500; }
+.shard-toggle { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: var(--s-2); max-width: 233px; white-space: normal; }
+.shard-toggle .flow-btn { padding: 3px 10px 3px 8px; border: 1px dashed var(--line-strong); }
+.shard-toggle .flow-btn.on { border: 1px solid transparent; }
+/* Baukette im Diagramm */
+:root { --chain: #8a9a12; }
+[data-theme='dark'] { --chain: #d4ee5e; }
+.chain-banner { position: absolute; left: var(--s-3); top: var(--s-3); z-index: 2; display: flex; align-items: center; gap: var(--s-3); padding: 6px 6px 6px 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow-pop); font-size: var(--fs-caption); }

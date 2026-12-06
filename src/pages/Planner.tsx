@@ -89,10 +89,11 @@ export function PlannerPage() {
 
   const remove = async () => {
     if (!plan || !id) return;
-    if (!window.confirm(`„${plan.name}“ wirklich löschen?`)) return;
+    if (!window.confirm(`„${plan.name}“ wirklich löschen? Die Aufgaben dieses Plans auf dem Board werden mitgelöscht.`)) return;
     try {
       await api.deletePlan(id);
       await qc.invalidateQueries({ queryKey: ['plans'] });
+      await qc.invalidateQueries({ queryKey: ['board'] });
       navigate('/planer');
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Löschen hat nicht geklappt.');
@@ -346,6 +347,7 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
           )}
           <PlanResultView
             locked={lockedUsed}
+            onToggleShards={(recipe, on) => updateInput({ shardOverrides: { ...input.shardOverrides, [recipe]: on } })}
             result={result} checklist={plan.checklist} onChecklist={onChecklist} alternates={showLocked ? alternates : null}
             objectiveLabel={OBJECTIVES.find((o) => o.value === input.objective)!.label}
             referencePowerMW={plan.origin === 'import:phase5' ? PHASE5_IMPORT.referencePowerMW : undefined}

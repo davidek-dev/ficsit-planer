@@ -143,3 +143,22 @@ describe('Phase-5-Plan der Gruppe (Referenz: satisfactory-calculator.com)', () =
     expect(machinesOf(r, 'Recipe_SpaceElevatorPart_12_C')).toBeCloseTo(0.5, 6); // 0,5x Quantenkodierer
   });
 });
+
+describe('Power Shards je Zeile', () => {
+  it('nur die gewählte Zeile wird übertaktet', async () => {
+    // 600 Eisenplatten/min: 30 Konstruktoren bei 100 %
+    const plain = await solvePlan({ ...base, targets: [{ item: 'Desc_IronPlate_C', rate: 600 }] }, solveNode);
+    const shard = await solvePlan({ ...base, targets: [{ item: 'Desc_IronPlate_C', rate: 600 }], shardOverrides: { Recipe_IronPlate_C: true } }, solveNode);
+    if (!plain.ok || !shard.ok) throw new Error('nicht lösbar');
+    const plate = shard.lines.find((l) => l.recipe === 'Recipe_IronPlate_C')!;
+    expect(plate.shards).toBe(true);
+    expect(plate.groups).toEqual([{ count: 12, clock: 250, shards: 3, sloops: 0 }]);
+    expect(shard.shardsUsed).toBe(36);
+    // Andere Zeilen bleiben unverändert
+    const ingot = (r: typeof shard) => r.lines.find((l) => l.recipe === 'Recipe_IngotIron_C')!.groups;
+    expect(ingot(shard)).toEqual(ingot(plain));
+    expect(shard.lines.find((l) => l.recipe === 'Recipe_IngotIron_C')!.shards).toBe(false);
+    // Mehr Strom für dieselbe Menge
+    expect(shard.power.machines).toBeGreaterThan(plain.power.machines);
+  });
+});

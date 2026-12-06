@@ -108,4 +108,28 @@ describe('Spielstand-Auswertung', () => {
     const expected = 4 * 1.5 ** 1.321929 * 4 * 0.9 + 45 * 2.5 ** 1.321929;
     expect(snap.circuits[0].consumption).toBeCloseTo(expected, 3);
   });
+
+  it('nimmt echte Stromwerte aus dem Spielstand, inklusive Pumpen und Strom-Boost', () => {
+    const P = '/Script/FactoryGame.FGPowerInfoComponent';
+    const save2 = {
+      header: save.header,
+      levels: { Persistent_Level: { objects: [
+        { typePath: '/Game/x/Build_GeneratorFuel.Build_GeneratorFuel_C', instanceName: `${L}Build_GeneratorFuel_C_1`, transform: at(0, 0), properties: { mCurrentPotential: float(2.5) } },
+        { typePath: P, instanceName: `${L}Build_GeneratorFuel_C_1.powerInfo`, parentEntityName: `${L}Build_GeneratorFuel_C_1`, properties: { mDynamicProductionCapacity: float(625) } },
+        { typePath: '/Game/x/Build_AlienPowerBuilding.Build_AlienPowerBuilding_C', instanceName: `${L}Build_AlienPowerBuilding_C_1`, transform: at(0, 0), properties: {} },
+        { typePath: P, instanceName: `${L}Build_AlienPowerBuilding_C_1.powerInfo`, parentEntityName: `${L}Build_AlienPowerBuilding_C_1`, properties: { mBaseProduction: float(500) } },
+        { typePath: '/Game/x/Build_PipelinePumpMk2.Build_PipelinePumpMk2_C', instanceName: `${L}Build_PipelinePumpMk2_C_1`, transform: at(0, 0), properties: {} },
+        { typePath: P, instanceName: `${L}Build_PipelinePumpMk2_C_1.powerInfo`, parentEntityName: `${L}Build_PipelinePumpMk2_C_1`, properties: { mTargetConsumption: float(8) } },
+        { typePath: '/Script/FactoryGame.FGPowerCircuit', instanceName: `${L}CircuitSubsystem.FGPowerCircuit_1`, properties: { mCircuitID: { value: 1 }, mComponents: { values: [
+          { pathName: `${L}Build_GeneratorFuel_C_1.PowerConnection` }, { pathName: `${L}Build_AlienPowerBuilding_C_1.PowerConnection` }, { pathName: `${L}Build_PipelinePumpMk2_C_1.PowerConnection` },
+        ] } } },
+      ] } },
+    };
+    const s2 = extractSnapshot(save2, { fileName: 'test.sav', uploadedBy: 'Waldemar' });
+    const c = s2.circuits[0];
+    expect(c.production).toBeCloseTo(1125, 6); // 625 MW Generator bei 250 % (linear) + 500 MW Augmenter
+    expect(c.boost).toBeCloseTo(112.5, 6); // 10 % Boost ohne Alien Power Matrix
+    expect(c.consumption).toBeCloseTo(8, 6); // Pumpe zählt mit
+    expect(s2.generators[0].power).toBeCloseTo(625, 6);
+  });
 });
