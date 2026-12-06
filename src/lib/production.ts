@@ -39,17 +39,18 @@ export function itemBalances(s: Snapshot): ItemBalance[] {
   for (const m of s.machines) {
     if (!ACTIVE.has(m.status)) continue;
     const f = machineFlows(m);
-    const p = m.productivity ?? 1;
+    // Ohne Messwert hat die Maschine in den letzten Minuten nichts hergestellt
+    const p = m.productivity ?? 0;
     for (const i of f.inputs) get(i.item).consumed += i.rate * p;
     for (const o of f.outputs) get(o.item).produced += o.rate * p;
   }
   for (const e of s.extractors) {
     if (!e.item || !ACTIVE.has(e.status)) continue;
     const per = GD.buildings[e.building]?.extractPerMin ?? 0;
-    get(e.item).produced += per * PURITY_FACTOR[e.purity ?? 'normal'] * e.clock * (e.productivity ?? 1);
+    get(e.item).produced += per * PURITY_FACTOR[e.purity ?? 'normal'] * e.clock * (e.productivity ?? 0);
   }
   // Generatoren verbrennen nur so viel, wie das Netz gerade abnimmt: Brennstoff mit der Auslastung gewichten
-  const load = new Map(s.circuits.map((c) => [c.id, c.production > 0 ? Math.min(1, c.consumption / c.production) : 0]));
+  const load = new Map(s.circuits.map((c) => { const cap = c.production + (c.boost ?? 0); return [c.id, cap > 0 ? Math.min(1, c.consumption / cap) : 0]; }));
   for (const g of s.generators) {
     if (!g.fuel) continue;
     const factor = g.circuit !== undefined ? load.get(g.circuit) ?? 1 : 1;

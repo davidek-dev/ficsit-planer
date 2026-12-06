@@ -11,6 +11,7 @@
  */
 import { GD } from '../calc/gamedata';
 import nodeData from '../data/resource-nodes.json';
+import nodePurity from '../data/node-purity.json';
 import {
   SNAPSHOT_SCHEMA, type Circuit, type Extractor, type Generator, type Machine, type MachineStatus, type Purity, type Snapshot,
 } from '../shared/snapshot';
@@ -61,7 +62,15 @@ type NodeRow = [string, string, number, number];
 const NODES = (nodeData as unknown as { nodes: NodeRow[] }).nodes;
 const PURITIES: Record<string, Purity> = { impure: 'impure', normal: 'normal', pure: 'pure' };
 
+/** Reinheit je Node-Instanz (1.0, inklusive Brunnen-Satelliten und Geysire) */
+const PURITY_BY_NAME = (nodePurity as unknown as { nodes: Record<string, [string, Purity]> }).nodes;
+
 export function lookupNode(o: Obj | undefined): { item: string | null; purity: Purity | null } {
+  // 1. über den Instanznamen der Node im Spielstand (genau)
+  const key = o?.instanceName?.split('PersistentLevel.')[1];
+  const hit = key ? PURITY_BY_NAME[key] : undefined;
+  if (hit) return { item: hit[0] === 'Desc_Geyser_C' ? null : hit[0], purity: hit[1] };
+  // 2. sonst über die Position in der SCIM-Liste (ältere Stände, Mods)
   const t = o?.transform?.translation;
   if (!t) return { item: null, purity: null };
   const p = toMap(t.x, t.y);
@@ -150,14 +159,20 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
       const boost = num(o, 'mCurrentProductionBoost', 1);
       const productivity = productivityOf(o);
       let status: MachineStatus;
+      let missing: string[] | undefined;
       if (!recipe) status = 'noRecipe';
       else if (val(o, 'mIsProductionPaused')) status = 'paused';
+      else if (circuitFor(o) === undefined || circuits.get(circuitFor(o)!)?.fuseTripped) status = 'noPower';
       else if (productivity === undefined) status = 'unknown';
       else if (productivity > 0.05) status = 'running';
-      else status = idleReason(o, comp, recipe);
+      else {
+        missing = missingInputs(o, comp, recipe) ?? undefined;
+        status = !missing ? 'unknown' : missing.length > 0 ? 'missingInput' : 'outputFull';
+        if (missing?.length === 0) missing = undefined;
+      }
       machines.push({
         id: shortId(o.instanceName), building: cls, recipe, clock: num(o, 'mCurrentPotential', 1),
-        shards: shardsOf(o), sloops: Math.round((boost - 1) * slots), status, productivity,
+        shards: shardsOf(o), sloops: Math.round((boost - 1) * slots), status, productivity, missing,
         circuit: circuitFor(o), pos: posOf(o),
       });
       continue;
@@ -165,10 +180,10 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
 
     if (building && (building.kind === 'extractor' || building.kind === 'well')) {
       const node = byName.get(ref(o, 'mExtractableResource') ?? '');
-      const fromMap = cls === 'Build_WaterPump_C' || building.kind === 'well' ? { item: null, purity: null } : lookupNode(node);
+      const fromMap = cls === 'Build_WaterPump_C' ? { item: null, purity: null } : lookupNode(node);
       const out = inventoryItems(comp(o, 'mOutputInventory') ?? byName.get(`${o.instanceName}.OutputInventory`));
       const item = out[0]?.item ?? fromMap.item ?? (cls === 'Build_WaterPump_C' ? 'Desc_Water_C' : null);
-      // Wasserextraktoren haben keine Reinheit; Brunnen-Satelliten stehen nicht in der Knotenliste
+      // Wasserextraktoren haben keine Reinheit
       const purity: Purity | null = cls === 'Build_WaterPump_C' ? 'normal' : fromMap.purity;
       if (!purity) unknownPurity++;
       if (!item) unknownItem++;
@@ -329,16 +344,16 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
 }
 
 /** Warum steht eine Maschine? Fehlt ein Input, ist es "missingInput", sonst ist der Ausgang voll. */
-function idleReason(o: Obj, comp: (o: Obj, key: string) => Obj | undefined, recipe: string): MachineStatus {
+/** Welche Zutaten fehlen einer stehenden Maschine? Gibt die fehlenden Items zurück (leer = Ausgang voll) */
+function missingInputs(o: Obj, comp: (o: Obj, key: string) => Obj | undefined, recipe: string): string[] | null {
   const r = GD.recipes[recipe];
-  if (!r) return 'unknown';
+  if (!r) return null;
   const inv = inventoryItems(comp(o, 'mInputInventory'));
-  const lacks = r.inputs.some((i) => {
+  return r.inputs.filter((i) => {
     const have = inv.find((s) => s.item === i.item)?.amount ?? 0;
     // Flüssigkeiten liegen im Inventar in Litern
     return have < i.amount * (GD.items[i.item]?.form === 'solid' ? 1 : 1000);
-  });
-  return lacks ? 'missingInput' : 'outputFull';
+  }).map((i) => i.item);
 }
 
 /** Speicherdatum: Unix-Millisekunden (1.2) oder .NET-Ticks (ältere Saves) */

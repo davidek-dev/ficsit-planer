@@ -187,3 +187,19 @@ describe('Somersloops je Zeile', () => {
     expect(r.lines.find((l) => l.recipe === 'Recipe_Computer_C')!.groups.every((g) => g.sloops === 0)).toBe(true);
   });
 });
+
+describe('Somersloops und Shards zusammen', () => {
+  it('bestückte Gebäude lassen sich zusätzlich übertakten: weniger Gebäude und Somersloops', async () => {
+    const t = [{ item: 'Desc_Computer_C', rate: 25 }];
+    const sl = await solvePlan({ ...base, targets: t, sloopOverrides: { Recipe_Computer_C: 'full' } }, solveNode);
+    const both = await solvePlan({ ...base, targets: t, sloopOverrides: { Recipe_Computer_C: 'full' }, shardOverrides: { Recipe_Computer_C: true } }, solveNode);
+    if (!sl.ok || !both.ok) throw new Error('nicht lösbar');
+    const g1 = sl.lines.find((l) => l.recipe === 'Recipe_Computer_C')!.groups;
+    const g2 = both.lines.find((l) => l.recipe === 'Recipe_Computer_C')!.groups;
+    // 25/min Computer = 10 Manufaktoren bei 100 %; mit Somersloops 5; zusätzlich 250 %: 2 Gebäude
+    expect(g1).toEqual([{ count: 5, clock: 100, shards: 0, sloops: 4 }]);
+    expect(g2).toEqual([{ count: 2, clock: 250, shards: 3, sloops: 4 }]);
+    expect(both.sloopsUsed).toBe(8);
+    expect(both.shardsUsed).toBe(6);
+  });
+});

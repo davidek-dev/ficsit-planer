@@ -103,10 +103,12 @@ Danach geht alles über Pull Requests. Jeder Pull Request bekommt eine Deploy Pr
 
 Die Rohstoffgewichte für "Rohstoffe minimieren" stehen in `src/data/resources.ts`.
 
-**Reinheit der Rohstoff-Nodes:** Sie steht nicht im Spielstand. Die App gleicht die Position jeder Node mit
+**Reinheit der Rohstoff-Nodes:** Sie steht nicht im Spielstand. Die App schlägt jede Node über ihren Instanznamen in
+`src/data/node-purity.json` nach (alle Nodes, Brunnen-Satelliten und Geysire von 1.0, aus
+[satisfactory-savegame-prometheus-exporter](https://github.com/Sleavely/satisfactory-savegame-prometheus-exporter),
+MIT-Lizenz). Nur wenn ein Name dort fehlt (z. B. durch Mods), gleicht sie die Position mit
 `src/data/resource-nodes.json` ab (Knotenliste aus satisfactory-calculator.com, über
-[satisfactory-story](https://github.com/paul-freeman/satisfactory-story)). Neue Nodes aus 1.1/1.2 und Brunnen-Satelliten
-fehlen dort und werden als "normal" gerechnet; die Übersicht weist darauf hin.
+[satisfactory-story](https://github.com/paul-freeman/satisfactory-story)); die Übersicht weist dann darauf hin.
 
 ## Bilder für die Host-Anleitung
 

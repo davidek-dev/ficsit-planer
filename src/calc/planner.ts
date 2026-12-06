@@ -58,8 +58,9 @@ export interface RecipeLine {
   recipe: string; building: string;
   /** Gebäude-Äquivalente bei 100 % (Kommazahl) */
   machines: number;
-  /** Davon ohne Somersloops (dieser Teil lässt sich mit Shards übertakten) */
+  /** Davon ohne Somersloops und mit vollen Somersloops (Gebäude-Äquivalente bei 100 %) */
   plain: number;
+  boosted: number;
   /** Diese Zeile wird mit Power Shards übertaktet */
   shards: boolean;
   /** Somersloop-Einstellung der Zeile und Plätze je Gebäude (0 = Gebäude kann keine aufnehmen) */
@@ -315,16 +316,17 @@ function interpret(input: PlanInput, vars: VarIndex, sol: LpSolution): PlanResul
     const pm = perMinute(r);
     const groups: BuildingGroup[] = [];
     let power = 0;
-    // Gebäude mit Somersloops: volle Plätze, Rest über Taktrate
+    const useShards = input.shardOverrides?.[id] ?? input.useShards;
+    // Gebäude mit Somersloops: volle Plätze, Rest über Taktrate. Mit Shards lassen sie sich
+    // zusätzlich übertakten (wie im Spiel), dann braucht es weniger Gebäude und Somersloops.
     if (a > EPS) {
-      const g = splitClock(a, false);
-      for (const grp of g) {
+      for (const grp of splitClock(a, useShards)) {
         groups.push({ ...grp, sloops: slots });
         sloopsUsed += grp.count * slots;
+        shardsUsed += grp.count * grp.shards;
         power += grp.count * powerAt(r, grp.clock / 100, 2);
       }
     }
-    const useShards = input.shardOverrides?.[id] ?? input.useShards;
     if (x > EPS) {
       for (const grp of splitClock(x, useShards)) {
         groups.push({ ...grp, sloops: 0 });
@@ -333,7 +335,7 @@ function interpret(input: PlanInput, vars: VarIndex, sol: LpSolution): PlanResul
       }
     }
     lines.push({
-      recipe: id, building: r.building, machines: x + a, plain: x, shards: useShards && x > EPS, groups, power,
+      recipe: id, building: r.building, machines: x + a, plain: x, boosted: a, shards: useShards, groups, power,
       sloopMode: input.sloopOverrides?.[id] ?? 'auto', sloopSlots: GD.buildings[r.building]?.sloopSlots ?? 0,
       inputs: pm.inputs.map((i) => ({ item: i.item, rate: i.rate * (x + a) })),
       outputs: pm.outputs.map((o) => ({ item: o.item, rate: o.rate * (x + 2 * a) })),

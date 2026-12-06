@@ -58,7 +58,7 @@ describe('Spielstand-Auswertung', () => {
           { typePath: '/Game/FactoryGame/Resource/BP_ResourceNode.BP_ResourceNode_C', instanceName: `${L}BP_ResourceNode1`, transform: at(np.x, np.y), properties: {} },
           {
             typePath: '/Script/FactoryGame.FGPowerCircuit', instanceName: `${L}CircuitSubsystem.FGPowerCircuit_1`,
-            properties: { mCircuitID: { value: 7 }, mComponents: { values: [{ pathName: `${L}Build_ConstructorMk1_C_1.PowerInput` }, { pathName: `${L}Build_MinerMk3_C_1.PowerConnection` }] } },
+            properties: { mCircuitID: { value: 7 }, mComponents: { values: [{ pathName: `${L}Build_ConstructorMk1_C_1.PowerInput` }, { pathName: `${L}Build_ConstructorMk1_C_2.PowerInput` }, { pathName: `${L}Build_MinerMk3_C_1.PowerConnection` }] } },
           },
           {
             typePath: '/Game/FactoryGame/Schematics/Progression/BP_GamePhaseManager.BP_GamePhaseManager_C', instanceName: `${L}GamePhaseManager`,
@@ -131,5 +131,10 @@ describe('Spielstand-Auswertung', () => {
     expect(c.boost).toBeCloseTo(112.5, 6); // 10 % Boost ohne Alien Power Matrix
     expect(c.consumption).toBeCloseTo(8, 6); // Pumpe zählt mit
     expect(s2.generators[0].power).toBeCloseTo(625, 6);
+  });
+
+  it('kennt die Reinheit aller Nodes über den Instanznamen, auch Brunnen-Satelliten', () => {
+    expect(lookupNode({ instanceName: 'Persistent_Level:PersistentLevel.BP_FrackingSatellite33' } as never)).toEqual({ item: 'Desc_NitrogenGas_C', purity: 'pure' });
+    expect(lookupNode({ instanceName: 'Persistent_Level:PersistentLevel.BP_ResourceNode620' } as never)).toEqual({ item: 'Desc_Coal_C', purity: 'impure' });
   });
 });

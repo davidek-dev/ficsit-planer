@@ -260,20 +260,31 @@ function GroupText({ line }: { line: PlanResult['lines'][number] }) {
  * (Shards, Strom). Taktrate und Anzahl rechnet der Planer beim Umschalten selbst aus.
  */
 function ShardToggle({ line, onToggle }: { line: PlanResult['lines'][number]; onToggle: (on: boolean) => void }) {
-  if (line.plain < 1e-6) return null;
+  if (line.plain + line.boosted < 1e-6) return null;
   const r = GD.recipes[line.recipe];
-  const sum = (gs: ReturnType<typeof splitClock>) => ({
-    count: gs.reduce((a, g) => a + g.count, 0),
-    shards: gs.reduce((a, g) => a + g.count * g.shards, 0),
-    power: gs.reduce((a, g) => a + g.count * powerAt(r, g.clock / 100, 1), 0),
-  });
-  const off = sum(splitClock(line.plain, false));
-  const on = sum(splitClock(line.plain, true));
+  // Beide Teile der Zeile: ohne Somersloops und mit (die lassen sich genauso übertakten)
+  const sum = (withShards: boolean) => {
+    const parts = [
+      { gs: splitClock(line.plain, withShards), boost: 1, slots: 0 },
+      { gs: splitClock(line.boosted, withShards), boost: 2, slots: line.sloopSlots },
+    ];
+    let count = 0; let shards = 0; let power = 0; let sloops = 0;
+    for (const p of parts) {
+      for (const g of p.gs) {
+        count += g.count; shards += g.count * g.shards; sloops += g.count * p.slots;
+        power += g.count * powerAt(r, g.clock / 100, p.boost);
+      }
+    }
+    return { count, shards, power, sloops };
+  };
+  const off = sum(false);
+  const on = sum(true);
   const saves = off.count - on.count;
-  if (!line.shards && saves <= 0) return null; // Übertakten bringt hier nichts
-  const hint = line.shards
+  const hint = !line.shards && saves <= 0
+    ? 'Spart hier kein Gebäude'
+    : line.shards
     ? `Ohne: ${off.count} Gebäude, −${fmt(Math.abs(on.power - off.power), 0)} MW`
-    : `${on.count} statt ${off.count} Gebäude · ${on.shards} Shards · +${fmt(on.power - off.power, 0)} MW`;
+    : `${on.count} statt ${off.count} Gebäude · ${on.shards} Shards · +${fmt(on.power - off.power, 0)} MW${off.sloops > on.sloops ? ` · ${off.sloops - on.sloops} Somersloops weniger` : ''}`;
   return (
     <div className="shard-toggle">
       <button type="button" className={`flow-btn ${line.shards ? 'on' : ''}`} aria-pressed={line.shards} onClick={() => onToggle(!line.shards)}
@@ -296,7 +307,7 @@ function SloopToggle({ line, onSet }: { line: PlanResult['lines'][number]; onSet
   const main = r.outputs[0].item;
   const perMachine = perMinute(r).outputs.find((o) => o.item === main)?.rate ?? 0;
   const rate = line.outputs.find((o) => o.item === main)?.rate ?? 0;
-  const need = perMachine > 0 ? Math.ceil(rate / (2 * perMachine) - 1e-6) * line.sloopSlots : 0;
+  const need = perMachine > 0 ? splitClock(rate / (2 * perMachine), line.shards).reduce((n, g) => n + g.count, 0) * line.sloopSlots : 0;
   let label: string;
   let hint: string;
   let next: 'full' | 'off' | undefined;

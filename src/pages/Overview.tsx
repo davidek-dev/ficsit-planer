@@ -136,7 +136,7 @@ function Dashboard({ snapshot }: { snapshot: Snapshot }) {
 
       <Notice kind={missing > 0 ? 'warn' : 'info'}>
         <strong>{fmt(running, 0)} von {fmt(snapshot.machines.length, 0)} Maschinen laufen.</strong>
-        {missing > 0 && <> {fmt(missing, 0)} fehlt Input.</>}
+        {missing > 0 && <> {fmt(missing, 0)} fehlt Input (<Link to="/karte">auf der Karte zeigen</Link>).</>}
         {full > 0 && <> {fmt(full, 0)} stehen, weil ihr Ausgang voll ist (es wird mehr produziert als abgenommen).</>}
         {' '}Produktion und Verbrauch unten sind der Durchschnitt der letzten 5 Minuten vor dem Speichern.
       </Notice>

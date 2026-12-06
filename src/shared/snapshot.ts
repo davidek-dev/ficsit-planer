@@ -25,6 +25,8 @@ export interface Machine {
   status: MachineStatus;
   /** Produktivität der letzten Messung (0..1), falls im Spielstand vorhanden */
   productivity?: number;
+  /** Bei fehlendem Input: welche Zutaten fehlen */
+  missing?: string[];
   circuit?: number;
   pos: Pos;
 }

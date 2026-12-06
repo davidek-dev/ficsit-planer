@@ -316,3 +316,8 @@ tr.usage-row > td { background: var(--surface-2); padding: 0 var(--s-4) var(--s-
 .chain-banner { position: absolute; left: var(--s-3); top: var(--s-3); z-index: 2; display: flex; align-items: center; gap: var(--s-3); padding: 6px 6px 6px 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow-pop); font-size: var(--fs-caption); }
 .height-cut { position: absolute; right: var(--s-3); bottom: var(--s-3); display: flex; align-items: center; gap: var(--s-2); padding: 6px 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-caption); box-shadow: var(--shadow-pop); cursor: default; }
 .height-cut input[type=range] { width: 160px; accent-color: var(--text); }
+.problem-panel { position: absolute; left: var(--s-3); top: var(--s-3); width: 377px; padding: var(--s-3); box-shadow: var(--shadow-pop); cursor: default; }
+.problem-head { all: unset; display: flex; justify-content: space-between; align-items: center; width: 100%; cursor: pointer; gap: var(--s-2); }
+.problem-row { all: unset; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--r-s); cursor: pointer; }
+.problem-row:hover, .problem-row:focus-visible { background: var(--surface-2); }
+.problem-chip { color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 11px; white-space: nowrap; }

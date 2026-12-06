@@ -10,7 +10,8 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Map as MapIcon, Minus, Plus, Scan } from 'lucide-react';
 import { FullscreenBackdrop, FullscreenButton, useFullscreen, useWheelZoom } from '../lib/viewport';
-import { buildingName, recipeName } from '../calc/gamedata';
+import { buildingName, itemName, recipeName } from '../calc/gamedata';
+import { ItemIcon } from '../components/ui';
 import { api } from '../lib/api';
 import { buildFactories } from '../lib/factories';
 import { fmt, fmtPct } from '../lib/format';
@@ -23,7 +24,7 @@ import type { Factory } from '../lib/factories';
 import nodeData from '../data/resource-nodes.json';
 
 
-type LayerKey = MapLayer | 'belt' | 'pipe' | 'rail' | 'power' | 'hyper' | 'status' | 'nodes' | 'labels';
+type LayerKey = MapLayer | 'belt' | 'pipe' | 'rail' | 'power' | 'hyper' | 'status' | 'nodes' | 'labels' | 'problems';
 const LAYERS: { key: LayerKey; label: string; on: boolean }[] = [
   { key: 'foundation', label: 'Fundamente', on: true },
   { key: 'wall', label: 'Wände', on: true },
@@ -40,6 +41,7 @@ const LAYERS: { key: LayerKey; label: string; on: boolean }[] = [
   { key: 'status', label: 'Maschinenstatus', on: false },
   { key: 'nodes', label: 'Ressourcen-Nodes', on: false },
   { key: 'labels', label: 'Fabriknamen', on: true },
+  { key: 'problems', label: 'Probleme', on: true },
 ];
 const LINE_LAYERS = ['belt', 'pipe', 'rail', 'power', 'hyper'] as const;
 
@@ -131,6 +133,22 @@ function buildPaths(map: MapData): Built {
   };
 }
 
+/** Farben für Maschinen mit Problemen (andere Zustände werden nicht markiert) */
+const PROBLEM_COLOR: Partial<Record<Machine['status'], string>> = { missingInput: '#e8590c', noPower: '#d6336c', paused: '#868e96', noRecipe: '#868e96' };
+const PROBLEM_LABEL: Partial<Record<Machine['status'], string>> = { missingInput: 'Input fehlt', noPower: 'kein Strom', paused: 'pausiert', noRecipe: 'kein Rezept' };
+
+/** Probleme je Fabrik: Anzahl je Zustand und die häufigsten fehlenden Zutaten */
+function problemsByFactory(factories: Factory[]) {
+  return factories.map((f) => {
+    const bad = f.machines.filter((m) => PROBLEM_COLOR[m.status]);
+    const missing = new Map<string, number>();
+    for (const m of bad) for (const i of m.missing ?? []) missing.set(i, (missing.get(i) ?? 0) + 1);
+    const counts = new Map<string, number>();
+    for (const m of bad) counts.set(m.status, (counts.get(m.status) ?? 0) + 1);
+    return { f, bad, counts: [...counts], missing: [...missing].sort((a, b) => b[1] - a[1]).slice(0, 4) };
+  }).filter((x) => x.bad.length > 0).sort((a, b) => b.bad.length - a.bad.length);
+}
+
 /** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm) */
 const NODES = (nodeData as unknown as { nodes: [string, string, number, number][] }).nodes.map(([item, purity, lng, lat]) => ({
   item, purity, x: ((lng - 71.41522) * 5859.37) / 10, y: (-(lat + 80) * 5859.37) / 10,
@@ -152,6 +170,15 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
   /** Höhenschnitt in Metern: nur Bauten bis zu dieser Höhe zeigen (null = alles) */
   const [maxZ, setMaxZ] = useState<number | null>(null);
   const visible = (m: Machine) => maxZ === null || m.pos.z <= maxZ + 2;
+  const problems = useMemo(() => problemsByFactory(factories), [factories]);
+  const [panelOpen, setPanelOpen] = useState(true);
+  /** Auf eine Fabrik zoomen (Grenzen in Metern) */
+  const focusFactory = (f: Factory) => {
+    const w = Math.max(80, f.bounds.maxX - f.bounds.minX) * 10 * 1.4;
+    const h = Math.max(80, f.bounds.maxY - f.bounds.minY) * 10 * 1.4;
+    const k = Math.min(size.w / w, size.h / h, 3);
+    setView({ k, x: size.w / 2 - f.center.x * 10 * k, y: size.h / 2 - f.center.y * 10 * k });
+  };
 
   useEffect(() => {
     const img = new Image();
@@ -282,6 +309,21 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         ctx.fill();
       }
     }
+    if (layers.problems) {
+      // Probleme immer gut sichtbar: Ring mit hellem Rand, Größe unabhängig vom Zoom
+      const r = Math.max(30, 6 * px);
+      for (const m of machines) {
+        const color = PROBLEM_COLOR[m.status];
+        if (!color || !visible(m)) continue;
+        ctx.beginPath();
+        ctx.arc(m.pos.x * 10, m.pos.y * 10, r, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2 * px;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+    }
     if (picked) {
       ctx.strokeStyle = css('--accent-edge');
       ctx.lineWidth = 3 * px;
@@ -374,6 +416,33 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
           <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
         </div>
         {view && <ScaleBar k={view.k} />}
+        {layers.problems && !picked && problems.length > 0 && (
+          <div className="card problem-panel" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+            <button type="button" className="row between problem-head" onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen}>
+              <strong style={{ fontWeight: 500 }}>Probleme</strong>
+              <span className="muted num">{problems.reduce((a, p) => a + p.bad.length, 0)} Maschinen in {problems.length} Fabriken</span>
+            </button>
+            {panelOpen && (
+              <div className="stack" style={{ gap: 4, maxHeight: 420, overflowY: 'auto', marginTop: 'var(--s-2)' }}>
+                {problems.map((p) => (
+                  <button key={p.f.key} type="button" className="problem-row" onClick={() => focusFactory(p.f)} title="Auf der Karte zeigen">
+                    <span className="row between" style={{ width: '100%' }}>
+                      <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.f.name}</span>
+                      <span className="row" style={{ gap: 6, flex: 'none' }}>
+                        {p.counts.map(([st, n]) => <span key={st} className="problem-chip" style={{ background: PROBLEM_COLOR[st as Machine['status']] }}>{n} {PROBLEM_LABEL[st as Machine['status']]}</span>)}
+                      </span>
+                    </span>
+                    {p.missing.length > 0 && (
+                      <span className="row wrap muted" style={{ gap: 8, fontSize: 'var(--fs-caption)' }}>
+                        fehlt: {p.missing.map(([i, n]) => <span key={i} className="row" style={{ gap: 3 }}><ItemIcon id={i} size="s" />{itemName(i)}{n > 1 ? ` (${n})` : ''}</span>)}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {built.zMax - built.zMin > 8 && (
           <label className="height-cut" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
             <span>Höhe bis</span>
@@ -396,6 +465,9 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
               <span className={`badge ${picked.status === 'running' ? 'ok' : picked.status === 'missingInput' ? 'warn' : 'neutral'}`} style={{ alignSelf: 'flex-start' }}>
                 {{ running: 'läuft', missingInput: 'Input fehlt', outputFull: 'Ausgang voll', paused: 'pausiert', noRecipe: 'kein Rezept', noPower: 'kein Strom', unknown: 'unbekannt' }[picked.status]}
               </span>
+              {picked.missing && picked.missing.length > 0 && (
+                <span className="row wrap" style={{ gap: 6 }}>Es fehlt: {picked.missing.map((i) => <span key={i} className="row" style={{ gap: 4 }}><ItemIcon id={i} size="s" />{itemName(i)}</span>)}</span>
+              )}
               {<span className="muted">x {fmt(picked.pos.x, 0)} · y {fmt(picked.pos.y, 0)} · Höhe {fmt(picked.pos.z, 0)} m</span>}
             </div>
             <button className="btn small ghost" style={{ marginTop: 'var(--s-2)' }} onClick={() => setPicked(null)}>Schließen</button>
