@@ -32,6 +32,11 @@ export interface PlanInput {
   useShards: boolean;
   /** Abweichung je Rezeptzeile: true = mit Shards übertakten, false = ohne */
   shardOverrides?: Record<string, boolean>;
+  /**
+   * Somersloops je Rezeptzeile: 'full' = alle Gebäude der Zeile voll bestücken (zählt nicht gegen
+   * das Budget in sloops), 'off' = keine. Fehlt der Eintrag, entscheidet der Planer im Rahmen von sloops.
+   */
+  sloopOverrides?: Record<string, 'full' | 'off'>;
   /** Erz-Umwandlung im Konverter erlauben (z. B. Bauxit aus Kupfererz) */
   allowOreConversion?: boolean;
   /** Auch noch nicht freigeschaltete Standardrezepte nutzen (für Pläne der nächsten Stufe) */
@@ -57,6 +62,9 @@ export interface RecipeLine {
   plain: number;
   /** Diese Zeile wird mit Power Shards übertaktet */
   shards: boolean;
+  /** Somersloop-Einstellung der Zeile und Plätze je Gebäude (0 = Gebäude kann keine aufnehmen) */
+  sloopMode: 'auto' | 'full' | 'off';
+  sloopSlots: number;
   groups: BuildingGroup[];
   power: number;
   inputs: { item: string; rate: number }[];
@@ -133,7 +141,7 @@ export function plannerRecipes(input: Pick<PlanInput, 'recipes' | 'allowOreConve
 
 export function buildLp(input: PlanInput): { lp: string; vars: VarIndex } {
   const recipes = plannerRecipes(input);
-  const vars: VarIndex = { x: [], a: [], raw: [], in: [], ex: [] };
+  const vars: VarIndex = { x: [], a: [], raw: [], in: [], ex: [], zero: [] };
   const items = new Set<string>();
   for (const r of recipes) for (const a of [...r.inputs, ...r.outputs]) items.add(a.item);
   for (const t of input.targets) items.add(t.item);
@@ -154,9 +162,11 @@ export function buildLp(input: PlanInput): { lp: string; vars: VarIndex } {
     for (const o of pm.outputs) add(o.item, o.rate, x);
     for (const i of pm.inputs) add(i.item, -i.rate, x);
     const slots = GD.buildings[r.building]?.sloopSlots ?? 0;
-    if (input.sloops > 0 && slots > 0) {
+    const mode = input.sloopOverrides?.[r.id];
+    if (slots > 0 && (mode === 'full' || (input.sloops > 0 && mode !== 'off'))) {
       const a = `a${k}`;
-      vars.a.push({ name: a, recipe: r.id, slots });
+      vars.a.push({ name: a, recipe: r.id, slots, forced: mode === 'full' });
+      if (mode === 'full') vars.zero.push(x);
       for (const o of pm.outputs) add(o.item, 2 * o.rate, a);
       for (const i of pm.inputs) add(i.item, -i.rate, a);
     }
@@ -215,10 +225,13 @@ export function buildLp(input: PlanInput): { lp: string; vars: VarIndex } {
     if (maximize && d > 0) lines.push(` b${row++}: ${t.join(' ')} - ${num(d)} s = 0`);
     else lines.push(` b${row++}: ${t.join(' ') || '0 s'} = ${num(d)}`);
   }
-  if (vars.a.length > 0) {
-    lines.push(` sloops: ${vars.a.map((v) => `+ ${v.slots} ${v.name}`).join(' ')} <= ${num(input.sloops)}`);
+  // Budget gilt nur für die Zeilen, die der Planer selbst bestücken darf
+  const budgeted = vars.a.filter((v) => !v.forced);
+  if (budgeted.length > 0) {
+    lines.push(` sloops: ${budgeted.map((v) => `+ ${v.slots} ${v.name}`).join(' ')} <= ${num(input.sloops)}`);
   }
   lines.push('Bounds');
+  for (const v of vars.zero) lines.push(` ${v} = 0`);
   for (const v of vars.in) lines.push(` 0 <= ${v.name} <= ${num(v.max)}`);
   if (maximize) lines.push(' 0 <= s <= 1000000');
   else lines.push(' s = 0');
@@ -228,7 +241,9 @@ export function buildLp(input: PlanInput): { lp: string; vars: VarIndex } {
 
 interface VarIndex {
   x: { name: string; recipe: string }[];
-  a: { name: string; recipe: string; slots: number }[];
+  a: { name: string; recipe: string; slots: number; forced: boolean }[];
+  /** Variablen, die 0 sein müssen (Zeilen, die nur mit Somersloops laufen sollen) */
+  zero: string[];
   raw: { name: string; item: string }[];
   in: { name: string; item: string; max: number }[];
   ex: { name: string; item: string }[];
@@ -319,6 +334,7 @@ function interpret(input: PlanInput, vars: VarIndex, sol: LpSolution): PlanResul
     }
     lines.push({
       recipe: id, building: r.building, machines: x + a, plain: x, shards: useShards && x > EPS, groups, power,
+      sloopMode: input.sloopOverrides?.[id] ?? 'auto', sloopSlots: GD.buildings[r.building]?.sloopSlots ?? 0,
       inputs: pm.inputs.map((i) => ({ item: i.item, rate: i.rate * (x + a) })),
       outputs: pm.outputs.map((o) => ({ item: o.item, rate: o.rate * (x + 2 * a) })),
     });

@@ -162,3 +162,28 @@ describe('Power Shards je Zeile', () => {
     expect(shard.power.machines).toBeGreaterThan(plain.power.machines);
   });
 });
+
+describe('Somersloops je Zeile', () => {
+  const t = [{ item: 'Desc_Computer_C', rate: 10 }];
+  it('voll bestückte Zeile: doppelte Ausgabe, halber Vorbedarf, 4× Strom je Gebäude', async () => {
+    const plain = await solvePlan({ ...base, targets: t }, solveNode);
+    const full = await solvePlan({ ...base, targets: t, sloopOverrides: { Recipe_Computer_C: 'full' } }, solveNode);
+    if (!plain.ok || !full.ok) throw new Error('nicht lösbar');
+    const c0 = plain.lines.find((l) => l.recipe === 'Recipe_Computer_C')!;
+    const c1 = full.lines.find((l) => l.recipe === 'Recipe_Computer_C')!;
+    expect(c0.groups).toEqual([{ count: 4, clock: 100, shards: 0, sloops: 0 }]);
+    expect(c1.groups).toEqual([{ count: 2, clock: 100, shards: 0, sloops: 4 }]); // Manufaktor: 4 Plätze
+    expect(c1.sloopMode).toBe('full');
+    expect(full.sloopsUsed).toBe(8); // zählt nicht gegen das Budget (hier 0)
+    expect(c1.power).toBeCloseTo(c0.power * 2, 6); // halb so viele Gebäude, je 4× Strom
+    // Vorprodukte halbiert: Rohstoffbedarf halbiert, Gesamtstrom sinkt trotzdem
+    const raw = (r: typeof full) => r.raw.reduce((a, x) => a + x.rate, 0);
+    expect(raw(full)).toBeCloseTo(raw(plain) / 2, 3);
+    expect(full.power.total).toBeLessThan(plain.power.total);
+  });
+  it('ausgeschaltete Zeile bekommt auch mit Budget keine', async () => {
+    const r = await solvePlan({ ...base, targets: t, sloops: 100, sloopOverrides: { Recipe_Computer_C: 'off' } }, solveNode);
+    if (!r.ok) throw new Error('nicht lösbar');
+    expect(r.lines.find((l) => l.recipe === 'Recipe_Computer_C')!.groups.every((g) => g.sloops === 0)).toBe(true);
+  });
+});

@@ -3,8 +3,8 @@
  * Baumaterial und Aufgaben.
  */
 import { Fragment, useState } from 'react';
-import { Boxes, Gem, Plug, Sparkles, Wrench, Zap } from 'lucide-react';
-import { GD, buildingName, itemName, powerAt, recipeName } from '../calc/gamedata';
+import { Boxes, Gem, Infinity as Sloop, Plug, Sparkles, Wrench, Zap } from 'lucide-react';
+import { GD, buildingName, itemName, perMinute, powerAt, recipeName } from '../calc/gamedata';
 import { splitClock, type PlanResult } from '../calc/planner';
 import { PURITY_LABEL } from '../data/resources';
 import { fmt, fmtMW, fmtPct } from '../lib/format';
@@ -21,10 +21,12 @@ type Tab = 'diagram' | 'table' | 'raw' | 'byproducts' | 'materials' | 'checklist
 
 export interface AlternateTip { recipe: string; gain: number }
 
-export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId, locked, onToggleShards }: {
+export function PlanResultView({ result, checklist, onChecklist, alternates, objectiveLabel, referencePowerMW, snapshot, factories, planId, locked, onToggleShards, onSetSloops }: {
   locked?: Set<string>;
   /** Power Shards für eine Rezeptzeile ein- oder ausschalten */
   onToggleShards?: (recipe: string, on: boolean) => void;
+  /** Somersloops für eine Rezeptzeile: voll, keine oder automatisch (undefined) */
+  onSetSloops?: (recipe: string, mode: 'full' | 'off' | undefined) => void;
   snapshot: Snapshot | null;
   factories: Factory[];
   planId?: string;
@@ -128,7 +130,7 @@ export function PlanResultView({ result, checklist, onChecklist, alternates, obj
                     onClick={() => toggleUsage(l.recipe, GD.recipes[l.recipe].outputs[0].item)}><ItemCell id={GD.recipes[l.recipe].outputs[0].item} sub={<>{GD.recipes[l.recipe].alternate ? <span className="badge plan">Alternativ</span> : buildingName(l.building)}{locked?.has(l.recipe) && <span className="badge bad" style={{ marginLeft: 4 }}>gesperrt</span>}</>} /></button>
                     {GD.recipes[l.recipe].alternate && <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginLeft: 47 }}>{recipeName(l.recipe)} · {buildingName(l.building)}</div>}
                   </td>
-                  <td><GroupText line={l} />{onToggleShards && <ShardToggle line={l} onToggle={(on) => onToggleShards(l.recipe, on)} />}</td>
+                  <td><GroupText line={l} />{onSetSloops && <SloopToggle line={l} onSet={(m) => onSetSloops(l.recipe, m)} />}{onToggleShards && <ShardToggle line={l} onToggle={(on) => onToggleShards(l.recipe, on)} />}</td>
                   <td><Flows flows={l.inputs} active={usage?.recipe === l.recipe ? usage.item : undefined} onPick={(item) => toggleUsage(l.recipe, item)} /></td>
                   <td><Flows flows={l.outputs} active={usage?.recipe === l.recipe ? usage.item : undefined} onPick={(item) => toggleUsage(l.recipe, item)} /></td>
                   <td className="r nowrap">{fmt(l.power, 0)} MW</td>
@@ -243,8 +245,8 @@ function GroupText({ line }: { line: PlanResult['lines'][number] }) {
   return (
     <span className="stack" style={{ gap: 2 }}>
       {line.groups.map((g, i) => (
-        <span key={i} className="num nowrap">
-          <strong style={{ fontWeight: 500 }}>{g.count}×</strong> {buildingName(line.building)} bei {fmt(g.clock, 4)} %
+        <span key={i} className="num">
+          <span className="nowrap"><strong style={{ fontWeight: 500 }}>{g.count}×</strong> {buildingName(line.building)} bei {fmt(g.clock, 4)} %</span>
           {g.sloops > 0 && <span className="badge ok" style={{ marginLeft: 6 }}>{g.sloops} Somersloops</span>}
           {g.shards > 0 && <span className="badge neutral" style={{ marginLeft: 6 }} title={`${g.shards} Power Shards je Gebäude`}>je {g.shards} Shards</span>}
         </span>
@@ -270,13 +272,49 @@ function ShardToggle({ line, onToggle }: { line: PlanResult['lines'][number]; on
   const saves = off.count - on.count;
   if (!line.shards && saves <= 0) return null; // Übertakten bringt hier nichts
   const hint = line.shards
-    ? `Ohne Shards: ${off.count} Gebäude, ${fmt(Math.abs(on.power - off.power), 0)} MW weniger Strom.`
-    : `${on.count} statt ${off.count} Gebäude, ${on.shards} Shards, ${fmt(on.power - off.power, 0)} MW mehr Strom.`;
+    ? `Ohne: ${off.count} Gebäude, −${fmt(Math.abs(on.power - off.power), 0)} MW`
+    : `${on.count} statt ${off.count} Gebäude · ${on.shards} Shards · +${fmt(on.power - off.power, 0)} MW`;
   return (
     <div className="shard-toggle">
       <button type="button" className={`flow-btn ${line.shards ? 'on' : ''}`} aria-pressed={line.shards} onClick={() => onToggle(!line.shards)}
         title={line.shards ? 'Power Shards für diese Zeile ausschalten' : 'Diese Zeile mit Power Shards übertakten'}>
         <Zap aria-hidden="true" size={14} />{line.shards ? `Mit Shards · ${on.shards} Stück` : 'Mit Shards übertakten'}
+      </button>
+      <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{hint}</span>
+    </div>
+  );
+}
+
+/**
+ * Somersloops je Zeile: doppelte Ausgabe bei gleichem Input. Das Gebäude braucht 4× Strom,
+ * dafür halbiert sich alles davor (Vorprodukte, Rohstoffe, deren Strom).
+ */
+function SloopToggle({ line, onSet }: { line: PlanResult['lines'][number]; onSet: (mode: 'full' | 'off' | undefined) => void }) {
+  if (line.sloopSlots === 0) return null;
+  const used = line.groups.reduce((a, g) => a + g.count * g.sloops, 0);
+  const r = GD.recipes[line.recipe];
+  const main = r.outputs[0].item;
+  const perMachine = perMinute(r).outputs.find((o) => o.item === main)?.rate ?? 0;
+  const rate = line.outputs.find((o) => o.item === main)?.rate ?? 0;
+  const need = perMachine > 0 ? Math.ceil(rate / (2 * perMachine) - 1e-6) * line.sloopSlots : 0;
+  let label: string;
+  let hint: string;
+  let next: 'full' | 'off' | undefined;
+  if (line.sloopMode === 'full') {
+    label = `Mit Somersloops · ${used} Stück`; next = undefined;
+    hint = 'Doppelte Ausgabe, Vorprodukte halbiert';
+  } else if (used > 0) {
+    label = `Somersloops automatisch · ${used}`; next = 'off';
+    hint = 'Vom Planer verteilt';
+  } else {
+    label = 'Mit Somersloops verdoppeln'; next = 'full';
+    hint = `${need} Stück · doppelte Ausgabe, 4× Strom je Gebäude`;
+  }
+  return (
+    <div className="shard-toggle">
+      <button type="button" className={`flow-btn ${used > 0 ? 'on' : ''}`} aria-pressed={used > 0} onClick={() => onSet(next)}
+        title={`Somersloops verdoppeln die Ausgabe bei gleichem Input. Das Gebäude braucht 4× Strom, dafür halbiert sich alles davor. ${next === 'full' ? 'Klick: voll bestücken' : next === 'off' ? 'Klick: ohne Somersloops' : 'Klick: zurück auf automatisch'}`}>
+        <Sloop aria-hidden="true" size={14} />{label}
       </button>
       <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{hint}</span>
     </div>

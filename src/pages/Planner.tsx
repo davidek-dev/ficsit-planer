@@ -310,8 +310,13 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
             {useSurplus && !snapshot && <Notice kind="warn">Dafür muss erst ein Spielstand synchronisiert werden.</Notice>}
             <div className="row" style={{ gap: 'var(--s-3)' }}>
               <input className="input small num" type="number" min={0} step={1} value={input.sloops} onChange={(e) => updateInput({ sloops: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} style={{ width: 89 }} aria-label="Somersloops" />
-              <span>Somersloops einsetzen{sloopsOwned !== undefined && <span className="muted"> (im Lager: {fmt(sloopsOwned, 0)})</span>}</span>
+              <span>Somersloops automatisch verteilen{sloopsOwned !== undefined && <span className="muted"> (im Lager: {fmt(sloopsOwned, 0)})</span>}</span>
             </div>
+            {result?.ok && result.sloopsUsed > 0 && (
+              <p className="muted" style={{ fontSize: 'var(--fs-caption)', margin: 0 }}>
+                Im Plan stecken {fmt(result.sloopsUsed, 0)} Somersloops{sloopsOwned !== undefined && result.sloopsUsed > sloopsOwned ? <strong style={{ color: 'var(--danger-ink)' }}> – mehr als ihr im Lager habt</strong> : ''}. Einzelne Zeilen schaltest du in der Tabelle um.
+              </p>
+            )}
             <Switch checked={input.useShards} onChange={(v) => updateInput({ useShards: v })}>Power Shards zum Übertakten nutzen</Switch>
             <Switch checked={showLocked} onChange={setShowLocked}>Gesperrte Alternativrezepte vorschlagen</Switch>
             <Switch checked={!!input.allowOreConversion} onChange={(v) => updateInput({ allowOreConversion: v })}>Erz-Umwandlung im Konverter erlauben</Switch>
@@ -341,6 +346,11 @@ function Editor({ plan, isSaved, dirty, recipes, snapshotRecipes, balances, snap
           <PlanResultView
             locked={lockedUsed}
             onToggleShards={(recipe, on) => updateInput({ shardOverrides: { ...input.shardOverrides, [recipe]: on } })}
+            onSetSloops={(recipe, mode) => {
+              const next = { ...input.sloopOverrides };
+              if (mode) next[recipe] = mode; else delete next[recipe];
+              updateInput({ sloopOverrides: next });
+            }}
             result={result} checklist={plan.checklist} onChecklist={onChecklist} alternates={showLocked ? alternates : null}
             objectiveLabel={OBJECTIVES.find((o) => o.value === input.objective)!.label}
             referencePowerMW={plan.origin === 'import:phase5' ? PHASE5_IMPORT.referencePowerMW : undefined}
