@@ -20,7 +20,7 @@ import { useFactoryOverrides, useLatestSnapshot } from '../lib/hooks';
 import { Empty, Freshness, Notice } from '../components/ui';
 import { EMPTY_OVERRIDES } from '../shared/factories';
 import { MAP_IMAGE_BOUNDS, lineOffset, shapeStride, type MapData, type MapLayer } from '../shared/map';
-import type { Machine } from '../shared/snapshot';
+import type { Extractor, Machine } from '../shared/snapshot';
 import type { Factory } from '../lib/factories';
 import nodeData from '../data/resource-nodes.json';
 
@@ -77,7 +77,7 @@ export function WorldMap() {
       ) : error || !map ? (
         <Notice kind="warn">{(error as Error)?.message ?? 'Keine Kartendaten.'} Die Karte gibt es ab dem nächsten Sync.</Notice>
       ) : (
-        <MapCanvas map={map} machines={snapshot.machines} factories={factories} layers={layers} />
+        <MapCanvas map={map} machines={snapshot.machines} extractors={snapshot.extractors} factories={factories} layers={layers} />
       )}
     </div>
   );
@@ -137,11 +137,18 @@ function buildPaths(map: MapData): Built {
 /** Farben für Maschinen mit Problemen (andere Zustände werden nicht markiert) */
 const PROBLEM_COLOR: Partial<Record<Machine['status'], string>> = { missingInput: '#e8590c', noPower: '#d6336c', paused: '#868e96', noRecipe: '#868e96' };
 const PROBLEM_LABEL: Partial<Record<Machine['status'], string>> = { missingInput: 'Input fehlt', noPower: 'kein Strom', paused: 'pausiert', noRecipe: 'kein Rezept' };
+/** Zustand eines Extraktors: Farbe und Kurztext (Auslastung der letzten Minuten) */
+const EX_COLOR: Record<string, string> = { running: '#2f9e44', outputFull: '#868e96', paused: '#868e96', noPower: '#d6336c', unknown: '#adb5bd' };
+function exState(e: Extractor): string {
+  if (e.status === 'running') return `läuft ${fmt((e.productivity ?? 0) * 100, 0)} %`;
+  if (e.status === 'outputFull') return 'steht, Ausgang voll';
+  return { paused: 'pausiert', noPower: 'kein Strom', unknown: 'noch keine Messung' }[e.status as string] ?? e.status;
+}
 
 /** Probleme je Fabrik: Anzahl je Zustand und die häufigsten fehlenden Zutaten */
 function problemsByFactory(factories: Factory[]) {
   return factories.map((f) => {
-    const bad = f.machines.filter((m) => PROBLEM_COLOR[m.status]);
+    const bad: { status: Machine['status']; missing?: string[] }[] = [...f.machines, ...f.extractors.filter((e) => e.status === 'noPower' || e.status === 'paused')].filter((m) => PROBLEM_COLOR[m.status]);
     const missing = new Map<string, number>();
     for (const m of bad) for (const i of m.missing ?? []) missing.set(i, (missing.get(i) ?? 0) + 1);
     const counts = new Map<string, number>();
@@ -228,8 +235,8 @@ function nodeUse(n: MapNode): string | null {
   return `${name} bei ${fmt(clock * 100, 0)} % · ${fmt(b.extractPerMin * PURITY_FACTOR[n.purity] * clock, 0)}${fluid ? ' m³/min' : '/min'}`;
 }
 
-function MapCanvas({ map, machines, factories, layers }: { map: MapData; machines: Machine[]; factories: Factory[]; layers: Record<string, boolean> }) {
-  const factoryOf = (id: string) => factories.find((f) => f.machines.some((m) => m.id === id))?.name ?? '';
+function MapCanvas({ map, machines, extractors, factories, layers }: { map: MapData; machines: Machine[]; extractors: Extractor[]; factories: Factory[]; layers: Record<string, boolean> }) {
+  const factoryOf = (id: string) => factories.find((f) => f.machines.some((m) => m.id === id) || f.extractors.some((e) => e.id === id))?.name ?? '';
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const built = useMemo(() => buildPaths(map), [map]);
@@ -243,12 +250,28 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
   const [theme, setTheme] = useState(document.documentElement.dataset.theme);
   /** Höhenschnitt in Metern: nur Bauten bis zu dieser Höhe zeigen (null = alles) */
   const [maxZ, setMaxZ] = useState<number | null>(null);
-  const visible = (m: Machine) => maxZ === null || m.pos.z <= maxZ + 2;
+  const visible = (m: { pos: { z: number } }) => maxZ === null || m.pos.z <= maxZ + 2;
   const problems = useMemo(() => problemsByFactory(factories), [factories]);
   const nodes = useMemo(() => nodesOf(map), [map]);
   const [nodeFilter, setNodeFilter] = useState<NodeFilter>({ items: null, purity: new Set(PURITIES), occ: 'all' });
   const shownNodes = useMemo(() => (layers.nodes ? nodes.filter((n) => nodePasses(n, nodeFilter)) : []), [nodes, nodeFilter, layers.nodes]);
   const [pickedNode, setPickedNode] = useState<MapNode | null>(null);
+  const [pickedEx, setPickedEx] = useState<Extractor | null>(null);
+  /** Extraktor auf einer Node: der nächste im Umkreis von 12 m (Position aus dem Spielstand) */
+  const exOfNode = useMemo(() => {
+    const m = new Map<MapNode, Extractor>();
+    if (!extractors.length) return m;
+    for (const n of nodes) {
+      if (!n.occupied) continue;
+      let best: Extractor | undefined; let bd = 120 * 120;
+      for (const e of extractors) {
+        const d = (e.pos.x * 10 - n.x) ** 2 + (e.pos.y * 10 - n.y) ** 2;
+        if (d < bd) { bd = d; best = e; }
+      }
+      if (best) m.set(n, best);
+    }
+    return m;
+  }, [nodes, extractors]);
   const icons = useRef(new Map<string, HTMLImageElement | null>());
   const iconImg = (item: string) => {
     if (!icons.current.has(item)) {
@@ -389,11 +412,16 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         const im = iconImg(n.item);
         if (im) ctx.drawImage(im, n.x - r * 0.72, n.y - r * 0.72, r * 1.44, r * 1.44);
         if (n.occupied && !dimmed) {
+          // Punkt zeigt den Zustand des Extraktors: grün läuft, grau steht, pink kein Strom
+          const ex = exOfNode.get(n);
           ctx.globalAlpha = 1;
           ctx.beginPath();
-          ctx.arc(n.x + r * 0.75, n.y + r * 0.75, 4 * px, 0, Math.PI * 2);
-          ctx.fillStyle = '#212529';
+          ctx.arc(n.x + r * 0.75, n.y + r * 0.75, 5 * px, 0, Math.PI * 2);
+          ctx.fillStyle = ex ? EX_COLOR[ex.status] ?? '#212529' : '#212529';
           ctx.fill();
+          ctx.lineWidth = 1.5 * px;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
         }
         ctx.globalAlpha = 1;
       }
@@ -409,7 +437,9 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
           const sx = n.x * view.k + view.x + 17;
           const sy = n.y * view.k + view.y;
           if (sx < 0 || sx > size.w || sy < 0 || sy > size.h) continue;
-          const text = `${userShort(n.usedBy)}${n.clock && Math.abs(n.clock - 1) > 0.005 ? ` · ${fmt(n.clock * 100, 0)} %` : ''}`;
+          const ex = exOfNode.get(n);
+          const state = ex ? (ex.status === 'running' ? `${fmt((ex.productivity ?? 0) * 100, 0)} % ausgelastet` : exState(ex)) : '';
+          const text = `${userShort(n.usedBy)}${n.clock && Math.abs(n.clock - 1) > 0.005 ? ` · ${fmt(n.clock * 100, 0)} %` : ''}${state ? ` · ${state}` : ''}`;
           const w = ctx.measureText(text).width + 12;
           ctx.fillStyle = 'rgba(33,37,41,0.85)';
           ctx.beginPath();
@@ -431,7 +461,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     if (layers.status) {
       const colors: Record<string, string> = { running: css('--accent-edge'), missingInput: css('--warn-ink'), outputFull: css('--line-strong'), unknown: css('--line-strong') };
       const r = Math.max(12, 3 * px);
-      for (const m of machines) {
+      for (const m of [...machines, ...extractors]) {
         if (!visible(m)) continue;
         ctx.fillStyle = colors[m.status] ?? css('--danger-ink');
         ctx.beginPath();
@@ -442,7 +472,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     if (layers.problems) {
       // Probleme immer gut sichtbar: Ring mit hellem Rand, Größe unabhängig vom Zoom
       const r = Math.max(30, 6 * px);
-      for (const m of machines) {
+      for (const m of [...machines, ...extractors.filter((e) => e.status === 'noPower' || e.status === 'paused')]) {
         const color = PROBLEM_COLOR[m.status];
         if (!color || !visible(m)) continue;
         ctx.beginPath();
@@ -486,7 +516,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         ctx.fillText(f.name, sx, sy);
       }
     }
-  }, [built, view, size, layers, machines, factories, picked, bg, theme, tick, maxZ, shownNodes, pickedNode]);
+  }, [built, view, size, layers, machines, extractors, factories, picked, bg, theme, tick, maxZ, shownNodes, pickedNode, exOfNode]);
 
   const pick = (sx: number, sy: number) => {
     if (!view) return;
@@ -505,10 +535,20 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
       const d = (n.x - wx) ** 2 + (n.y - wy) ** 2;
       if (d < bn) { bn = d; bestNode = n; }
     }
-    // Node gewinnt, wenn sie näher liegt als die nächste Maschine
-    if (bestNode && (!best || bn < bd)) { setPickedNode(bestNode); setPicked(null); return; }
-    setPickedNode(null);
-    setPicked(best);
+    let bestEx: Extractor | null = null;
+    let be = (18 / view.k) ** 2;
+    for (const e of extractors) {
+      if (maxZ !== null && e.pos.z > maxZ + 2) continue;
+      const d = (e.pos.x * 10 - wx) ** 2 + (e.pos.y * 10 - wy) ** 2;
+      if (d < be) { be = d; bestEx = e; }
+    }
+    setPicked(null); setPickedNode(null); setPickedEx(null);
+    // Das Nächste gewinnt; eine Node zeigt ihren Extraktor gleich mit
+    const cands: [number, () => void][] = [];
+    if (best) cands.push([bd, () => setPicked(best)]);
+    if (bestNode) cands.push([bn, () => setPickedNode(bestNode)]);
+    if (bestEx) cands.push([be, () => setPickedEx(bestEx)]);
+    cands.sort((a, b) => a[0] - b[0])[0]?.[1]();
   };
 
   const [full, setFull] = useFullscreen();
@@ -567,6 +607,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
               {pickedNode.occupied !== undefined && <> · {pickedNode.occupied ? 'belegt' : 'frei'}</>}
             </div>
             {pickedNode.usedBy && <div style={{ fontSize: 'var(--fs-caption)', marginTop: 4 }}>Belegt von <strong style={{ fontWeight: 500 }}>{nodeUse(pickedNode)}</strong></div>}
+            {exOfNode.get(pickedNode) && <ExStatus e={exOfNode.get(pickedNode)!} />}
             <hr className="hr" style={{ margin: 'var(--s-2) 0' }} />
             <table className="table" style={{ fontSize: 'var(--fs-caption)' }}>
               <thead><tr><th>Gebäude</th><th className="r">100 %</th><th className="r">250 %</th></tr></thead>
@@ -575,8 +616,21 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
             <button className="btn small ghost" style={{ marginTop: 'var(--s-2)' }} onClick={() => setPickedNode(null)}>Schließen</button>
           </div>
         )}
+        {pickedEx && (
+          <div className="card" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} style={{ position: 'absolute', left: 'var(--s-3)', top: 'var(--s-3)', padding: 'var(--s-4)', width: 300, boxShadow: 'var(--shadow-pop)', cursor: 'default', zIndex: 3 }}>
+            <div style={{ fontWeight: 500 }}>{buildingName(pickedEx.building)}</div>
+            <div className="muted" style={{ fontSize: 'var(--fs-caption)' }}>{factoryOf(pickedEx.id)}</div>
+            <hr className="hr" style={{ margin: 'var(--s-2) 0' }} />
+            <div className="stack" style={{ fontSize: 'var(--fs-caption)', gap: 6 }}>
+              {pickedEx.item && <span className="row" style={{ gap: 6 }}><ItemIcon id={pickedEx.item} size="s" />{itemName(pickedEx.item)}{pickedEx.building !== 'Build_WaterPump_C' && <> · {PURITY_LABEL[pickedEx.purity as Purity]}</>}</span>}
+              <span className="num">Takt {fmt(pickedEx.clock * 100, 0)} %</span>
+              <ExStatus e={pickedEx} />
+            </div>
+            <button className="btn small ghost" style={{ marginTop: 'var(--s-2)' }} onClick={() => setPickedEx(null)}>Schließen</button>
+          </div>
+        )}
         {layers.nodes && <NodeFilterPanel nodes={nodes} shown={shownNodes.length} filter={nodeFilter} onChange={setNodeFilter} hasOccupancy={!!map.nodes} />}
-        {layers.problems && !picked && !pickedNode && problems.length > 0 && (
+        {layers.problems && !picked && !pickedNode && !pickedEx && problems.length > 0 && (
           <div className="card problem-panel" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
             <button type="button" className="row between problem-head" onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen}>
               <strong style={{ fontWeight: 500 }}>Probleme</strong>
@@ -720,6 +774,23 @@ function NodeFilterPanel({ nodes, shown, filter, onChange, hasOccupancy }: {
       </div>
       <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Wasserextraktoren brauchen keine Node, sie pumpen aus jedem Gewässer. „Wasser (Brunnen)“ sind Brunnen-Satelliten für den Druckerzeuger.</span>
       {hasOccupancy && <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Zahlen: frei / gesamt. Belegte Nodes haben einen Punkt; nah herangezoomt steht daneben, welches Gebäude dort steht. Klick zeigt Details.</span>}
+    </div>
+  );
+}
+
+/** Zustand eines Extraktors mit Auslastung als Balken */
+function ExStatus({ e }: { e: Extractor }) {
+  const pct = Math.max(0, Math.min(1, e.productivity ?? 0));
+  const b = GD.buildings[e.building];
+  const fluid = e.item ? GD.items[e.item]?.form !== 'solid' : false;
+  const rate = b?.extractPerMin && e.item ? b.extractPerMin * PURITY_FACTOR[e.purity as Purity] * e.clock : 0;
+  return (
+    <div style={{ fontSize: 'var(--fs-caption)', marginTop: 6 }}>
+      <div className="row between">
+        <span className="row" style={{ gap: 6 }}><span className="purity-dot" style={{ background: EX_COLOR[e.status] ?? '#212529', marginLeft: 0 }} />{exState(e)}</span>
+        {rate > 0 && <span className="num muted">{fmt(rate * pct, 0)} von {fmt(rate, 0)}{fluid ? ' m³/min' : '/min'}</span>}
+      </div>
+      <div className="progress-mini" style={{ marginTop: 4 }}><i style={{ width: `${pct * 100}%`, background: EX_COLOR[e.status] }} /></div>
     </div>
   );
 }

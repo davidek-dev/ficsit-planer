@@ -191,7 +191,10 @@ export function extractSnapshot(save: any, opts: ExtractOptions): Snapshot {
       extractors.push({
         id: shortId(o.instanceName), building: cls, item, purity: purity ?? 'normal', purityKnown: !!purity,
         clock: num(o, 'mCurrentPotential', 1), shards: shardsOf(o), productivity,
-        status: val(o, 'mIsProductionPaused') ? 'paused' : productivity === undefined ? 'unknown' : productivity > 0.05 ? 'running' : 'outputFull',
+        // Brunnen-Extraktoren hängen am Strom des Druckerzeugers, nicht selbst am Netz
+        status: val(o, 'mIsProductionPaused') ? 'paused'
+          : building.kind !== 'well' && (circuitFor(o) === undefined || circuits.get(circuitFor(o)!)?.fuseTripped) ? 'noPower'
+            : productivity === undefined ? 'unknown' : productivity > 0.05 ? 'running' : 'outputFull',
         circuit: circuitFor(o), pos: posOf(o),
       });
       continue;
