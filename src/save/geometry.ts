@@ -7,6 +7,7 @@
  * Maße der Gebäude sind gerundete Grundflächen (Meter) – für eine Draufsicht reicht das.
  */
 import type { MapData, MapLayer } from '../shared/map';
+import nodePurity from '../data/node-purity.json';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const lastSeg = (p: string) => p.split('.').pop() ?? '';
@@ -147,5 +148,34 @@ export function extractMap(save: any): MapData {
     })
     .filter((x): x is number[] => !!x);
 
-  return { schema: 2, unit: 'dm', kinds, shapes, lines };
+  return { schema: 2, unit: 'dm', kinds, shapes, lines, nodes: extractNodes(objects) };
+}
+
+/**
+ * Rohstoff-Nodes aus dem Spielstand: Position aus dem Level, Rohstoff und Reinheit über den
+ * Instanznamen, belegt = ein Extraktor verweist darauf. Brunnen-Satelliten und Geysire inklusive.
+ */
+function extractNodes(objects: any[]): MapData['nodes'] {
+  const table = (nodePurity as unknown as { nodes: Record<string, [string, 'impure' | 'normal' | 'pure']> }).nodes;
+  const occupied = new Set<string>();
+  for (const o of objects) {
+    const p = o.properties?.mExtractableResource?.value?.pathName;
+    if (p) occupied.add(p);
+  }
+  const items: string[] = [];
+  const itemIdx = new Map<string, number>();
+  const list: number[] = [];
+  for (const o of objects) {
+    if (!/BP_ResourceNode|BP_FrackingSatellite/.test(o.typePath ?? '')) continue;
+    const key = String(o.instanceName ?? '').split('PersistentLevel.')[1];
+    const hit = key ? table[key] : undefined;
+    const t = o.transform?.translation;
+    if (!hit || !t) continue;
+    const item = hit[0] === 'Desc_LiquidOilWell_C' ? 'Desc_LiquidOil_C' : hit[0];
+    let i = itemIdx.get(item);
+    if (i === undefined) { i = items.length; items.push(item); itemIdx.set(item, i); }
+    const kind = /FrackingSatellite/.test(o.typePath) ? 1 : /Geyser/.test(o.typePath) ? 2 : 0;
+    list.push(i, ['impure', 'normal', 'pure'].indexOf(hit[1]), dm(t.x), dm(t.y), occupied.has(o.instanceName) ? 1 : 0, kind);
+  }
+  return { items, list };
 }

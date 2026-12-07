@@ -14,6 +14,11 @@ export interface MapData {
   shapes: number[];
   /** Linien als Punktfolgen [Höhe, x1, y1, x2, y2, ...] (Schema 1 ohne Höhe) */
   lines: { belt: number[][]; pipe: number[][]; rail: number[][]; power: number[][]; hyper: number[][] };
+  /**
+   * Rohstoff-Nodes (ab Sync mit Node-Daten): items = Item-IDs; list flach je Node
+   * [Item-Index, Reinheit 0 unrein/1 normal/2 rein, x, y, belegt 0/1, Art 0 Node/1 Brunnen-Satellit/2 Geysir]
+   */
+  nodes?: { items: string[]; list: number[] };
 }
 
 export function isMapData(v: unknown): v is MapData {

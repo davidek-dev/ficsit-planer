@@ -69,7 +69,7 @@ export function lookupNode(o: Obj | undefined): { item: string | null; purity: P
   // 1. über den Instanznamen der Node im Spielstand (genau)
   const key = o?.instanceName?.split('PersistentLevel.')[1];
   const hit = key ? PURITY_BY_NAME[key] : undefined;
-  if (hit) return { item: hit[0] === 'Desc_Geyser_C' ? null : hit[0], purity: hit[1] };
+  if (hit) return { item: hit[0] === 'Desc_Geyser_C' ? null : hit[0] === 'Desc_LiquidOilWell_C' ? 'Desc_LiquidOil_C' : hit[0], purity: hit[1] };
   // 2. sonst über die Position in der SCIM-Liste (ältere Stände, Mods)
   const t = o?.transform?.translation;
   if (!t) return { item: null, purity: null };

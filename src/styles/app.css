@@ -321,3 +321,10 @@ tr.usage-row > td { background: var(--surface-2); padding: 0 var(--s-4) var(--s-
 .problem-row { all: unset; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--r-s); cursor: pointer; }
 .problem-row:hover, .problem-row:focus-visible { background: var(--surface-2); }
 .problem-chip { color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 11px; white-space: nowrap; }
+.node-panel { position: absolute; right: var(--s-3); top: 64px; width: 340px; padding: var(--s-3); box-shadow: var(--shadow-pop); cursor: default; display: flex; flex-direction: column; gap: var(--s-2); max-height: calc(100% - 140px); overflow-y: auto; }
+.node-items { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.node-chip { all: unset; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 4px; border-radius: 999px; border: 1px solid var(--line); font-size: var(--fs-caption); cursor: pointer; min-width: 0; opacity: 0.45; transition: opacity var(--dur), background var(--dur); }
+.node-chip.on { opacity: 1; background: var(--surface-2); border-color: var(--line-strong); }
+.node-chip:focus-visible, .link-btn:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 2px; }
+.purity-dot { width: 10px; height: 10px; border-radius: 50%; margin-left: 4px; }
+.link-btn { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

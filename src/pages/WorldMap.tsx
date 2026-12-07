@@ -10,7 +10,8 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Map as MapIcon, Minus, Plus, Scan } from 'lucide-react';
 import { FullscreenBackdrop, FullscreenButton, useFullscreen, useWheelZoom } from '../lib/viewport';
-import { buildingName, itemName, recipeName } from '../calc/gamedata';
+import { GD, buildingName, iconOf, itemName, recipeName } from '../calc/gamedata';
+import { PURITY_FACTOR } from '../data/resources';
 import { ItemIcon } from '../components/ui';
 import { api } from '../lib/api';
 import { buildFactories } from '../lib/factories';
@@ -149,10 +150,50 @@ function problemsByFactory(factories: Factory[]) {
   }).filter((x) => x.bad.length > 0).sort((a, b) => b.bad.length - a.bad.length);
 }
 
-/** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm) */
-const NODES = (nodeData as unknown as { nodes: [string, string, number, number][] }).nodes.map(([item, purity, lng, lat]) => ({
-  item, purity, x: ((lng - 71.41522) * 5859.37) / 10, y: (-(lat + 80) * 5859.37) / 10,
+type Purity = 'impure' | 'normal' | 'pure';
+interface MapNode { item: string; purity: Purity; x: number; y: number; occupied?: boolean; kind: 0 | 1 | 2 }
+const PURITIES: Purity[] = ['impure', 'normal', 'pure'];
+const PURITY_LABEL: Record<Purity, string> = { impure: 'Unrein', normal: 'Normal', pure: 'Rein' };
+const PURITY_COLOR: Record<Purity, string> = { impure: '#e03131', normal: '#f59f00', pure: '#2f9e44' };
+const GEYSER = 'Desc_Geyser_C';
+const nodeName = (item: string) => (item === GEYSER ? 'Geysir' : itemName(item));
+const nodeIcon = (item: string) => (item === GEYSER ? '/icons/Desc_GeneratorGeoThermal_C.webp' : iconOf(item));
+
+/** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm), solange der Sync noch keine Node-Daten hat */
+const STATIC_NODES: MapNode[] = (nodeData as unknown as { nodes: [string, string, number, number][] }).nodes.map(([item, purity, lng, lat]) => ({
+  item, purity: purity as Purity, x: ((lng - 71.41522) * 5859.37) / 10, y: (-(lat + 80) * 5859.37) / 10, kind: 0,
 }));
+
+function nodesOf(map: MapData): MapNode[] {
+  if (!map.nodes) return STATIC_NODES;
+  const { items, list } = map.nodes;
+  const out: MapNode[] = [];
+  for (let i = 0; i < list.length; i += 6) {
+    out.push({ item: items[list[i]], purity: PURITIES[list[i + 1]] ?? 'normal', x: list[i + 2], y: list[i + 3], occupied: list[i + 4] === 1, kind: list[i + 5] as 0 | 1 | 2 });
+  }
+  return out;
+}
+
+/** Was eine Node liefert: je passendem Extraktor bei 100 % und 250 % */
+function nodeYield(n: MapNode): { label: string; at100: string; at250: string }[] {
+  if (n.item === GEYSER) {
+    const mw = { impure: 100, normal: 200, pure: 400 }[n.purity];
+    return [{ label: 'Geothermiekraftwerk (Mittelwert)', at100: `${mw} MW`, at250: '–' }];
+  }
+  const f = PURITY_FACTOR[n.purity];
+  const fluid = GD.items[n.item]?.form !== 'solid';
+  const unit = fluid ? ' m³/min' : '/min';
+  return Object.values(GD.buildings)
+    .filter((b) => b.extractPerMin && (n.kind === 1 ? b.kind === 'well' : b.kind === 'extractor')
+      && (b.allowedResources?.includes(n.item) || (b.allowedResources?.length === 0 && !fluid)))
+    .sort((a, b) => (a.extractPerMin ?? 0) - (b.extractPerMin ?? 0))
+    .map((b) => ({ label: buildingName(b.id), at100: `${fmt(b.extractPerMin! * f, 0)}${unit}`, at250: `${fmt(b.extractPerMin! * f * 2.5, 0)}${unit}` }));
+}
+
+interface NodeFilter { items: Set<string> | null; purity: Set<Purity>; occ: 'all' | 'free' | 'used' }
+const nodePasses = (n: MapNode, f: NodeFilter) =>
+  (!f.items || f.items.has(n.item)) && f.purity.has(n.purity)
+  && (f.occ === 'all' || n.occupied === undefined || (f.occ === 'free' ? !n.occupied : n.occupied));
 
 function MapCanvas({ map, machines, factories, layers }: { map: MapData; machines: Machine[]; factories: Factory[]; layers: Record<string, boolean> }) {
   const factoryOf = (id: string) => factories.find((f) => f.machines.some((m) => m.id === id))?.name ?? '';
@@ -171,6 +212,19 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
   const [maxZ, setMaxZ] = useState<number | null>(null);
   const visible = (m: Machine) => maxZ === null || m.pos.z <= maxZ + 2;
   const problems = useMemo(() => problemsByFactory(factories), [factories]);
+  const nodes = useMemo(() => nodesOf(map), [map]);
+  const [nodeFilter, setNodeFilter] = useState<NodeFilter>({ items: null, purity: new Set(PURITIES), occ: 'all' });
+  const shownNodes = useMemo(() => (layers.nodes ? nodes.filter((n) => nodePasses(n, nodeFilter)) : []), [nodes, nodeFilter, layers.nodes]);
+  const [pickedNode, setPickedNode] = useState<MapNode | null>(null);
+  const icons = useRef(new Map<string, HTMLImageElement | null>());
+  const iconImg = (item: string) => {
+    if (!icons.current.has(item)) {
+      icons.current.set(item, null);
+      const src = nodeIcon(item);
+      if (src) { const im = new Image(); im.onload = () => { icons.current.set(item, im); setTick((t) => t + 1); }; im.src = src; }
+    }
+    return icons.current.get(item) ?? null;
+  };
   const [panelOpen, setPanelOpen] = useState(true);
   /** Auf eine Fabrik zoomen (Grenzen in Metern) */
   const focusFactory = (f: Factory) => {
@@ -286,17 +340,35 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
       line('powerlines', '#f7e463', 2);
     }
     if (layers.nodes) {
-      const ring: Record<string, string> = { impure: css('--danger-ink'), normal: css('--warn-ink'), pure: css('--accent-edge') };
-      const r = Math.max(60, 3 * px);
-      ctx.lineWidth = 1.5 * px;
-      ctx.globalAlpha = 0.7;
-      for (const n of NODES) {
-        ctx.strokeStyle = ring[n.purity] ?? css('--text-muted');
+      // Symbol mit Ring in der Farbe der Reinheit, Größe fest in Bildschirmpixeln; belegte Nodes blasser
+      for (const n of shownNodes) {
+        const r = (n.kind === 1 ? 9 : 13) * px;
+        ctx.globalAlpha = n.occupied ? 0.55 : 1;
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 3 * px;
+        ctx.strokeStyle = PURITY_COLOR[n.purity];
+        ctx.stroke();
+        const im = iconImg(n.item);
+        if (im) ctx.drawImage(im, n.x - r * 0.72, n.y - r * 0.72, r * 1.44, r * 1.44);
+        if (n.occupied) {
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.arc(n.x + r * 0.75, n.y + r * 0.75, 4 * px, 0, Math.PI * 2);
+          ctx.fillStyle = '#212529';
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (pickedNode) {
+        ctx.strokeStyle = css('--accent-edge');
+        ctx.lineWidth = 3 * px;
+        ctx.beginPath();
+        ctx.arc(pickedNode.x, pickedNode.y, 20 * px, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.globalAlpha = 1;
     }
     if (layers.status) {
       const colors: Record<string, string> = { running: css('--accent-edge'), missingInput: css('--warn-ink'), outputFull: css('--line-strong'), unknown: css('--line-strong') };
@@ -356,7 +428,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
         ctx.fillText(f.name, sx, sy);
       }
     }
-  }, [built, view, size, layers, machines, factories, picked, bg, theme, tick, maxZ]);
+  }, [built, view, size, layers, machines, factories, picked, bg, theme, tick, maxZ, shownNodes, pickedNode]);
 
   const pick = (sx: number, sy: number) => {
     if (!view) return;
@@ -369,6 +441,15 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
       const d = (m.pos.x * 10 - wx) ** 2 + (m.pos.y * 10 - wy) ** 2;
       if (d < bd) { bd = d; best = m; }
     }
+    let bestNode: MapNode | null = null;
+    let bn = (16 / view.k) ** 2;
+    for (const n of shownNodes) {
+      const d = (n.x - wx) ** 2 + (n.y - wy) ** 2;
+      if (d < bn) { bn = d; bestNode = n; }
+    }
+    // Node gewinnt, wenn sie näher liegt als die nächste Maschine
+    if (bestNode && (!best || bn < bd)) { setPickedNode(bestNode); setPicked(null); return; }
+    setPickedNode(null);
     setPicked(best);
   };
 
@@ -416,7 +497,27 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
           <FullscreenButton full={full} onToggle={() => setFull((f) => !f)} />
         </div>
         {view && <ScaleBar k={view.k} />}
-        {layers.problems && !picked && problems.length > 0 && (
+        {pickedNode && (
+          <div className="card" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} style={{ position: 'absolute', left: 'var(--s-3)', top: 'var(--s-3)', padding: 'var(--s-4)', width: 320, boxShadow: 'var(--shadow-pop)', cursor: 'default', zIndex: 3 }}>
+            <div className="row" style={{ gap: 'var(--s-2)' }}>
+              {pickedNode.item === GEYSER ? <span className="item-icon s"><img src={nodeIcon(GEYSER)!} alt="" /></span> : <ItemIcon id={pickedNode.item} size="s" />}
+              <strong style={{ fontWeight: 500 }}>{nodeName(pickedNode.item)}</strong>
+              <span className="problem-chip" style={{ background: PURITY_COLOR[pickedNode.purity] }}>{PURITY_LABEL[pickedNode.purity]}</span>
+            </div>
+            <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginTop: 4 }}>
+              {pickedNode.kind === 1 ? 'Brunnen-Satellit (Druckerzeuger nötig)' : pickedNode.kind === 2 ? 'Geysir' : 'Rohstoff-Node'}
+              {pickedNode.occupied !== undefined && <> · {pickedNode.occupied ? 'belegt' : 'frei'}</>}
+            </div>
+            <hr className="hr" style={{ margin: 'var(--s-2) 0' }} />
+            <table className="table" style={{ fontSize: 'var(--fs-caption)' }}>
+              <thead><tr><th>Gebäude</th><th className="r">100 %</th><th className="r">250 %</th></tr></thead>
+              <tbody>{nodeYield(pickedNode).map((y) => <tr key={y.label}><td>{y.label}</td><td className="r num nowrap">{y.at100}</td><td className="r num nowrap">{y.at250}</td></tr>)}</tbody>
+            </table>
+            <button className="btn small ghost" style={{ marginTop: 'var(--s-2)' }} onClick={() => setPickedNode(null)}>Schließen</button>
+          </div>
+        )}
+        {layers.nodes && <NodeFilterPanel nodes={nodes} shown={shownNodes.length} filter={nodeFilter} onChange={setNodeFilter} hasOccupancy={!!map.nodes} />}
+        {layers.problems && !picked && !pickedNode && problems.length > 0 && (
           <div className="card problem-panel" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
             <button type="button" className="row between problem-head" onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen}>
               <strong style={{ fontWeight: 500 }}>Probleme</strong>
@@ -487,6 +588,74 @@ function ScaleBar({ k }: { k: number }) {
     <div className="map-legend" style={{ gap: 'var(--s-2)' }}>
       <span style={{ display: 'inline-block', width: m * pxPerM, height: 4, background: 'var(--text)', borderRadius: 2 }} />
       <span className="num">{m >= 1000 ? `${m / 1000} km` : `${m} m`}</span>
+    </div>
+  );
+}
+
+/** Filter für Ressourcen-Nodes: Rohstoff, Reinheit, frei oder belegt */
+function NodeFilterPanel({ nodes, shown, filter, onChange, hasOccupancy }: {
+  nodes: MapNode[]; shown: number; filter: NodeFilter; onChange: (f: NodeFilter) => void; hasOccupancy: boolean;
+}) {
+  const counts = useMemo(() => {
+    const m = new Map<string, { all: number; free: number }>();
+    for (const n of nodes) {
+      const c = m.get(n.item) ?? { all: 0, free: 0 };
+      c.all++; if (!n.occupied) c.free++;
+      m.set(n.item, c);
+    }
+    return [...m].sort((a, b) => nodeName(a[0]).localeCompare(nodeName(b[0]), 'de'));
+  }, [nodes]);
+  const allItems = counts.map(([i]) => i);
+  const isOn = (item: string) => !filter.items || filter.items.has(item);
+  const toggleItem = (item: string) => {
+    const cur = new Set(filter.items ?? allItems);
+    if (cur.has(item)) cur.delete(item); else cur.add(item);
+    onChange({ ...filter, items: cur.size === allItems.length ? null : cur });
+  };
+  const only = (item: string) => onChange({ ...filter, items: new Set([item]) });
+  const togglePurity = (p: Purity) => {
+    const cur = new Set(filter.purity);
+    if (cur.has(p)) cur.delete(p); else cur.add(p);
+    onChange({ ...filter, purity: cur });
+  };
+  return (
+    <div className="card node-panel" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+      <div className="row between">
+        <strong style={{ fontWeight: 500 }}>Ressourcen-Nodes</strong>
+        <span className="muted num" style={{ fontSize: 'var(--fs-caption)' }}>{shown} von {nodes.length}</span>
+      </div>
+      <div className="row wrap" style={{ gap: 6 }}>
+        {PURITIES.map((p) => (
+          <button key={p} type="button" className={`node-chip ${filter.purity.has(p) ? 'on' : ''}`} aria-pressed={filter.purity.has(p)} onClick={() => togglePurity(p)}>
+            <span className="purity-dot" style={{ background: PURITY_COLOR[p] }} />{PURITY_LABEL[p]}
+          </button>
+        ))}
+      </div>
+      {hasOccupancy && (
+        <div className="segment" role="radiogroup" aria-label="Belegung" style={{ alignSelf: 'flex-start' }}>
+          {([['all', 'Alle'], ['free', 'Frei'], ['used', 'Belegt']] as const).map(([k, l]) => (
+            <button key={k} type="button" role="radio" aria-checked={filter.occ === k} className={filter.occ === k ? 'on' : ''} onClick={() => onChange({ ...filter, occ: k })}>{l}</button>
+          ))}
+        </div>
+      )}
+      <div className="row between" style={{ fontSize: 'var(--fs-caption)' }}>
+        <span className="muted">Rohstoff (Doppelklick: nur dieser)</span>
+        <span className="row" style={{ gap: 8 }}>
+          <button type="button" className="link-btn" onClick={() => onChange({ ...filter, items: null })}>Alle</button>
+          <button type="button" className="link-btn" onClick={() => onChange({ ...filter, items: new Set() })}>Keine</button>
+        </span>
+      </div>
+      <div className="node-items">
+        {counts.map(([item, c]) => (
+          <button key={item} type="button" className={`node-chip ${isOn(item) ? 'on' : ''}`} aria-pressed={isOn(item)}
+            onClick={() => toggleItem(item)} onDoubleClick={() => only(item)} title={`${nodeName(item)}: ${c.all} Nodes${hasOccupancy ? `, ${c.free} frei` : ''}`}>
+            {item === GEYSER ? <span className="item-icon s"><img src={nodeIcon(GEYSER)!} alt="" /></span> : <ItemIcon id={item} size="s" />}
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nodeName(item)}</span>
+            <span className="num muted" style={{ marginLeft: 'auto' }}>{hasOccupancy ? `${c.free}/${c.all}` : c.all}</span>
+          </button>
+        ))}
+      </div>
+      {hasOccupancy && <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Zahlen: frei / gesamt. Belegte Nodes sind blasser und haben einen Punkt.</span>}
     </div>
   );
 }
