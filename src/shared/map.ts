@@ -16,9 +16,10 @@ export interface MapData {
   lines: { belt: number[][]; pipe: number[][]; rail: number[][]; power: number[][]; hyper: number[][] };
   /**
    * Rohstoff-Nodes (ab Sync mit Node-Daten): items = Item-IDs; list flach je Node
-   * [Item-Index, Reinheit 0 unrein/1 normal/2 rein, x, y, belegt 0/1, Art 0 Node/1 Brunnen-Satellit/2 Geysir]
+   * [Item-Index, Reinheit 0 unrein/1 normal/2 rein, x, y, belegt, Art 0 Node/1 Brunnen-Satellit/2 Geysir, Takt in %].
+   * belegt: 0 = frei, sonst Index+1 in users (Gebäude-Klasse). Ohne stride (alte Daten): 6 Werte, belegt 0/1, kein Takt.
    */
-  nodes?: { items: string[]; list: number[] };
+  nodes?: { items: string[]; list: number[]; users?: string[]; stride?: number };
 }
 
 export function isMapData(v: unknown): v is MapData {

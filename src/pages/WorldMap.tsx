@@ -151,7 +151,16 @@ function problemsByFactory(factories: Factory[]) {
 }
 
 type Purity = 'impure' | 'normal' | 'pure';
-interface MapNode { item: string; purity: Purity; x: number; y: number; occupied?: boolean; kind: 0 | 1 | 2 }
+interface MapNode {
+  item: string; purity: Purity; x: number; y: number; occupied?: boolean; kind: 0 | 1 | 2;
+  /** Gebäude auf der Node (Klasse) und sein Takt (1 = 100 %), falls bekannt */
+  usedBy?: string; clock?: number;
+}
+/** Kurzname des Gebäudes auf einer Node für die Karte */
+const userShort = (cls: string) => ({
+  Build_MinerMk1_C: 'Mk.1', Build_MinerMk2_C: 'Mk.2', Build_MinerMk3_C: 'Mk.3', Build_OilPump_C: 'Ölpumpe',
+  Build_FrackingExtractor_C: 'Brunnen', Build_GeneratorGeoThermal_C: 'Geothermie',
+} as Record<string, string>)[cls] ?? buildingName(cls);
 const PURITIES: Purity[] = ['impure', 'normal', 'pure'];
 const PURITY_LABEL: Record<Purity, string> = { impure: 'Unrein', normal: 'Normal', pure: 'Rein' };
 const PURITY_COLOR: Record<Purity, string> = { impure: '#e03131', normal: '#f59f00', pure: '#2f9e44' };
@@ -161,15 +170,20 @@ const nodeIcon = (item: string) => (item === GEYSER ? '/icons/Desc_GeneratorGeoT
 
 /** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm), solange der Sync noch keine Node-Daten hat */
 const STATIC_NODES: MapNode[] = (nodeData as unknown as { nodes: [string, string, number, number][] }).nodes.map(([item, purity, lng, lat]) => ({
-  item, purity: purity as Purity, x: ((lng - 71.41522) * 5859.37) / 10, y: (-(lat + 80) * 5859.37) / 10, kind: 0,
+  item: item === 'geyser' ? GEYSER : item, purity: purity as Purity, x: ((lng - 71.41522) * 5859.37) / 10, y: (-(lat + 80) * 5859.37) / 10,
+  kind: item === 'geyser' ? 2 : 0,
 }));
 
 function nodesOf(map: MapData): MapNode[] {
   if (!map.nodes) return STATIC_NODES;
-  const { items, list } = map.nodes;
+  const { items, list, users = [], stride = 6 } = map.nodes;
   const out: MapNode[] = [];
-  for (let i = 0; i < list.length; i += 6) {
-    out.push({ item: items[list[i]], purity: PURITIES[list[i + 1]] ?? 'normal', x: list[i + 2], y: list[i + 3], occupied: list[i + 4] === 1, kind: list[i + 5] as 0 | 1 | 2 });
+  for (let i = 0; i < list.length; i += stride) {
+    const occ = list[i + 4];
+    out.push({
+      item: items[list[i]], purity: PURITIES[list[i + 1]] ?? 'normal', x: list[i + 2], y: list[i + 3], occupied: occ > 0, kind: list[i + 5] as 0 | 1 | 2,
+      usedBy: stride >= 7 && occ > 0 ? users[occ - 1] : undefined, clock: stride >= 7 && occ > 0 ? list[i + 6] / 100 : undefined,
+    });
   }
   return out;
 }
@@ -190,10 +204,22 @@ function nodeYield(n: MapNode): { label: string; at100: string; at250: string }[
     .map((b) => ({ label: buildingName(b.id), at100: `${fmt(b.extractPerMin! * f, 0)}${unit}`, at250: `${fmt(b.extractPerMin! * f * 2.5, 0)}${unit}` }));
 }
 
-interface NodeFilter { items: Set<string> | null; purity: Set<Purity>; occ: 'all' | 'free' | 'used' }
+/** Belegte Nodes: normal zeigen, nur schwach zeigen, ausblenden oder nur diese zeigen */
+interface NodeFilter { items: Set<string> | null; purity: Set<Purity>; occ: 'all' | 'dim' | 'free' | 'used' }
 const nodePasses = (n: MapNode, f: NodeFilter) =>
   (!f.items || f.items.has(n.item)) && f.purity.has(n.purity)
-  && (f.occ === 'all' || n.occupied === undefined || (f.occ === 'free' ? !n.occupied : n.occupied));
+  && (f.occ === 'all' || f.occ === 'dim' || n.occupied === undefined || (f.occ === 'free' ? !n.occupied : n.occupied));
+
+/** Was das Gebäude auf einer belegten Node gerade fördert (bei vollem Betrieb) */
+function nodeUse(n: MapNode): string | null {
+  if (!n.usedBy) return null;
+  const b = GD.buildings[n.usedBy];
+  const clock = n.clock ?? 1;
+  const name = buildingName(n.usedBy);
+  if (!b?.extractPerMin) return `${name} bei ${fmt(clock * 100, 0)} %`;
+  const fluid = GD.items[n.item]?.form !== 'solid';
+  return `${name} bei ${fmt(clock * 100, 0)} % · ${fmt(b.extractPerMin * PURITY_FACTOR[n.purity] * clock, 0)}${fluid ? ' m³/min' : '/min'}`;
+}
 
 function MapCanvas({ map, machines, factories, layers }: { map: MapData; machines: Machine[]; factories: Factory[]; layers: Record<string, boolean> }) {
   const factoryOf = (id: string) => factories.find((f) => f.machines.some((m) => m.id === id))?.name ?? '';
@@ -341,19 +367,21 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
     }
     if (layers.nodes) {
       // Symbol mit Ring in der Farbe der Reinheit, Größe fest in Bildschirmpixeln; belegte Nodes blasser
+      const faint = nodeFilter.occ === 'dim';
       for (const n of shownNodes) {
         const r = (n.kind === 1 ? 9 : 13) * px;
-        ctx.globalAlpha = n.occupied ? 0.55 : 1;
+        const dimmed = faint && n.occupied;
+        ctx.globalAlpha = dimmed ? 0.18 : n.occupied ? 0.6 : 1;
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
         ctx.lineWidth = 3 * px;
-        ctx.strokeStyle = PURITY_COLOR[n.purity];
+        ctx.strokeStyle = dimmed ? '#868e96' : PURITY_COLOR[n.purity];
         ctx.stroke();
         const im = iconImg(n.item);
         if (im) ctx.drawImage(im, n.x - r * 0.72, n.y - r * 0.72, r * 1.44, r * 1.44);
-        if (n.occupied) {
+        if (n.occupied && !dimmed) {
           ctx.globalAlpha = 1;
           ctx.beginPath();
           ctx.arc(n.x + r * 0.75, n.y + r * 0.75, 4 * px, 0, Math.PI * 2);
@@ -361,6 +389,29 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
           ctx.fill();
         }
         ctx.globalAlpha = 1;
+      }
+      // Nah dran: Kurzname des Gebäudes neben belegten Nodes
+      if (view.k >= 0.2) {
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.font = '500 11px "Geist Variable", system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        for (const n of shownNodes) {
+          if (!n.usedBy || (faint && n.occupied)) continue;
+          const sx = n.x * view.k + view.x + 17;
+          const sy = n.y * view.k + view.y;
+          if (sx < 0 || sx > size.w || sy < 0 || sy > size.h) continue;
+          const text = `${userShort(n.usedBy)}${n.clock && Math.abs(n.clock - 1) > 0.005 ? ` · ${fmt(n.clock * 100, 0)} %` : ''}`;
+          const w = ctx.measureText(text).width + 12;
+          ctx.fillStyle = 'rgba(33,37,41,0.85)';
+          ctx.beginPath();
+          ctx.roundRect(sx, sy - 9, w, 18, 9);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(text, sx + 6, sy);
+        }
+        ctx.restore();
       }
       if (pickedNode) {
         ctx.strokeStyle = css('--accent-edge');
@@ -508,6 +559,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
               {pickedNode.kind === 1 ? 'Brunnen-Satellit (Druckerzeuger nötig)' : pickedNode.kind === 2 ? 'Geysir' : 'Rohstoff-Node'}
               {pickedNode.occupied !== undefined && <> · {pickedNode.occupied ? 'belegt' : 'frei'}</>}
             </div>
+            {pickedNode.usedBy && <div style={{ fontSize: 'var(--fs-caption)', marginTop: 4 }}>Belegt von <strong style={{ fontWeight: 500 }}>{nodeUse(pickedNode)}</strong></div>}
             <hr className="hr" style={{ margin: 'var(--s-2) 0' }} />
             <table className="table" style={{ fontSize: 'var(--fs-caption)' }}>
               <thead><tr><th>Gebäude</th><th className="r">100 %</th><th className="r">250 %</th></tr></thead>
@@ -632,10 +684,13 @@ function NodeFilterPanel({ nodes, shown, filter, onChange, hasOccupancy }: {
         ))}
       </div>
       {hasOccupancy && (
-        <div className="segment" role="radiogroup" aria-label="Belegung" style={{ alignSelf: 'flex-start' }}>
-          {([['all', 'Alle'], ['free', 'Frei'], ['used', 'Belegt']] as const).map(([k, l]) => (
-            <button key={k} type="button" role="radio" aria-checked={filter.occ === k} className={filter.occ === k ? 'on' : ''} onClick={() => onChange({ ...filter, occ: k })}>{l}</button>
-          ))}
+        <div className="row between" style={{ fontSize: 'var(--fs-caption)' }}>
+          <span className="muted">Belegte</span>
+          <div className="segment small" role="radiogroup" aria-label="Belegte Nodes">
+            {([['all', 'Zeigen', 'Belegte Nodes normal zeigen'], ['dim', 'Blass', 'Belegte Nodes nur ganz schwach zeigen'], ['free', 'Aus', 'Belegte Nodes ausblenden, nur freie zeigen'], ['used', 'Nur diese', 'Nur belegte Nodes zeigen']] as const).map(([k, l, t]) => (
+              <button key={k} type="button" role="radio" aria-checked={filter.occ === k} title={t} className={filter.occ === k ? 'on' : ''} onClick={() => onChange({ ...filter, occ: k })}>{l}</button>
+            ))}
+          </div>
         </div>
       )}
       <div className="row between" style={{ fontSize: 'var(--fs-caption)' }}>
@@ -655,7 +710,7 @@ function NodeFilterPanel({ nodes, shown, filter, onChange, hasOccupancy }: {
           </button>
         ))}
       </div>
-      {hasOccupancy && <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Zahlen: frei / gesamt. Belegte Nodes sind blasser und haben einen Punkt.</span>}
+      {hasOccupancy && <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Zahlen: frei / gesamt. Belegte Nodes haben einen Punkt; nah herangezoomt steht daneben, welches Gebäude dort steht. Klick zeigt Details.</span>}
     </div>
   );
 }

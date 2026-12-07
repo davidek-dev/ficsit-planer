@@ -157,10 +157,18 @@ export function extractMap(save: any): MapData {
  */
 function extractNodes(objects: any[]): MapData['nodes'] {
   const table = (nodePurity as unknown as { nodes: Record<string, [string, 'impure' | 'normal' | 'pure']> }).nodes;
-  const occupied = new Set<string>();
+  // Welches Gebäude steht auf welcher Node (Miner, Ölpumpe, Brunnen-Extraktor, Geothermie) und mit welchem Takt
+  const users: string[] = [];
+  const userIdx = new Map<string, number>();
+  const occupied = new Map<string, { user: number; clock: number }>();
   for (const o of objects) {
     const p = o.properties?.mExtractableResource?.value?.pathName;
-    if (p) occupied.add(p);
+    if (!p) continue;
+    const cls = lastSeg(o.typePath);
+    let u = userIdx.get(cls);
+    if (u === undefined) { u = users.length; users.push(cls); userIdx.set(cls, u); }
+    const clock = Number(o.properties?.mCurrentPotential?.value ?? 1);
+    occupied.set(p, { user: u, clock: Number.isFinite(clock) ? clock : 1 });
   }
   const items: string[] = [];
   const itemIdx = new Map<string, number>();
@@ -175,7 +183,8 @@ function extractNodes(objects: any[]): MapData['nodes'] {
     let i = itemIdx.get(item);
     if (i === undefined) { i = items.length; items.push(item); itemIdx.set(item, i); }
     const kind = /FrackingSatellite/.test(o.typePath) ? 1 : /Geyser/.test(o.typePath) ? 2 : 0;
-    list.push(i, ['impure', 'normal', 'pure'].indexOf(hit[1]), dm(t.x), dm(t.y), occupied.has(o.instanceName) ? 1 : 0, kind);
+    const occ = occupied.get(o.instanceName);
+    list.push(i, ['impure', 'normal', 'pure'].indexOf(hit[1]), dm(t.x), dm(t.y), occ ? occ.user + 1 : 0, kind, occ ? Math.round(occ.clock * 100) : 0);
   }
-  return { items, list };
+  return { items, list, users, stride: 7 };
 }
