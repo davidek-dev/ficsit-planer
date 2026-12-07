@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router';
-import { BookOpen, Calculator, Factory, FlaskConical, KanbanSquare, LayoutGrid, Map as MapIcon, Moon, RefreshCw, Settings, Sun, SunMoon } from 'lucide-react';
+import { BookOpen, Calculator, Factory, FlaskConical, KanbanSquare, LayoutGrid, Map as MapIcon, Moon, RefreshCw, Settings, Sigma, Sun, SunMoon } from 'lucide-react';
 import { updateSettings, useSettings, type ThemePref } from '../lib/settings';
 
 const NAV = [
@@ -9,6 +9,7 @@ const NAV = [
   { to: '/planer', label: 'Planer', icon: Calculator },
   { to: '/aufgaben', label: 'Aufgaben', icon: KanbanSquare },
   { to: '/rezepte', label: 'Rezeptbuch', icon: FlaskConical },
+  { to: '/rechner', label: 'Rechner', icon: Sigma },
   { to: '/sync', label: 'Spielstand synchronisieren', icon: RefreshCw },
   { to: '/anleitung', label: 'Anleitung für den Host', icon: BookOpen },
 ];

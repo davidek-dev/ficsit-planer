@@ -16,6 +16,7 @@ import { FactoriesPage } from './pages/Factories';
 import { RecipeBook } from './pages/RecipeBook';
 import { WorldMap } from './pages/WorldMap';
 import { BoardPage } from './pages/Board';
+import { CalculatorPage } from './pages/Calculator';
 
 applyTheme();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
@@ -33,6 +34,7 @@ const router = createBrowserRouter([
       { path: 'fabriken', element: <FactoriesPage /> },
       { path: 'karte', element: <WorldMap /> },
       { path: 'aufgaben', element: <BoardPage /> },
+      { path: 'rechner', element: <CalculatorPage /> },
       { path: 'rezepte', element: <RecipeBook /> },
       { path: 'sync', element: <SyncPage /> },
       { path: 'anleitung', element: <HostGuide /> },

@@ -166,6 +166,13 @@ const PURITY_LABEL: Record<Purity, string> = { impure: 'Unrein', normal: 'Normal
 const PURITY_COLOR: Record<Purity, string> = { impure: '#e03131', normal: '#f59f00', pure: '#2f9e44' };
 const GEYSER = 'Desc_Geyser_C';
 const nodeName = (item: string) => (item === GEYSER ? 'Geysir' : itemName(item));
+/**
+ * Filterschlüssel: Brunnen-Satelliten getrennt von normalen Nodes. Wasser gibt es bei Nodes nur als
+ * Brunnen (Druckerzeuger); Wasserextraktoren pumpen aus jedem Gewässer und brauchen keine Node.
+ */
+const nodeKey = (n: MapNode) => (n.kind === 1 ? `${n.item}#well` : n.item);
+const keyItem = (key: string) => key.split('#')[0];
+const keyName = (key: string) => (key.endsWith('#well') ? `${nodeName(keyItem(key))} (Brunnen)` : nodeName(key));
 const nodeIcon = (item: string) => (item === GEYSER ? '/icons/Desc_GeneratorGeoThermal_C.webp' : iconOf(item));
 
 /** Ressourcen-Nodes aus der SCIM-Liste in Spielkoordinaten (dm), solange der Sync noch keine Node-Daten hat */
@@ -207,7 +214,7 @@ function nodeYield(n: MapNode): { label: string; at100: string; at250: string }[
 /** Belegte Nodes: normal zeigen, nur schwach zeigen, ausblenden oder nur diese zeigen */
 interface NodeFilter { items: Set<string> | null; purity: Set<Purity>; occ: 'all' | 'dim' | 'free' | 'used' }
 const nodePasses = (n: MapNode, f: NodeFilter) =>
-  (!f.items || f.items.has(n.item)) && f.purity.has(n.purity)
+  (!f.items || f.items.has(nodeKey(n))) && f.purity.has(n.purity)
   && (f.occ === 'all' || f.occ === 'dim' || n.occupied === undefined || (f.occ === 'free' ? !n.occupied : n.occupied));
 
 /** Was das Gebäude auf einer belegten Node gerade fördert (bei vollem Betrieb) */
@@ -552,7 +559,7 @@ function MapCanvas({ map, machines, factories, layers }: { map: MapData; machine
           <div className="card" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} style={{ position: 'absolute', left: 'var(--s-3)', top: 'var(--s-3)', padding: 'var(--s-4)', width: 320, boxShadow: 'var(--shadow-pop)', cursor: 'default', zIndex: 3 }}>
             <div className="row" style={{ gap: 'var(--s-2)' }}>
               {pickedNode.item === GEYSER ? <span className="item-icon s"><img src={nodeIcon(GEYSER)!} alt="" /></span> : <ItemIcon id={pickedNode.item} size="s" />}
-              <strong style={{ fontWeight: 500 }}>{nodeName(pickedNode.item)}</strong>
+              <strong style={{ fontWeight: 500 }}>{keyName(nodeKey(pickedNode))}</strong>
               <span className="problem-chip" style={{ background: PURITY_COLOR[pickedNode.purity] }}>{PURITY_LABEL[pickedNode.purity]}</span>
             </div>
             <div className="muted" style={{ fontSize: 'var(--fs-caption)', marginTop: 4 }}>
@@ -651,11 +658,12 @@ function NodeFilterPanel({ nodes, shown, filter, onChange, hasOccupancy }: {
   const counts = useMemo(() => {
     const m = new Map<string, { all: number; free: number }>();
     for (const n of nodes) {
-      const c = m.get(n.item) ?? { all: 0, free: 0 };
+      const k = nodeKey(n);
+      const c = m.get(k) ?? { all: 0, free: 0 };
       c.all++; if (!n.occupied) c.free++;
-      m.set(n.item, c);
+      m.set(k, c);
     }
-    return [...m].sort((a, b) => nodeName(a[0]).localeCompare(nodeName(b[0]), 'de'));
+    return [...m].sort((a, b) => keyName(a[0]).localeCompare(keyName(b[0]), 'de'));
   }, [nodes]);
   const allItems = counts.map(([i]) => i);
   const isOn = (item: string) => !filter.items || filter.items.has(item);
@@ -703,13 +711,14 @@ function NodeFilterPanel({ nodes, shown, filter, onChange, hasOccupancy }: {
       <div className="node-items">
         {counts.map(([item, c]) => (
           <button key={item} type="button" className={`node-chip ${isOn(item) ? 'on' : ''}`} aria-pressed={isOn(item)}
-            onClick={() => toggleItem(item)} onDoubleClick={() => only(item)} title={`${nodeName(item)}: ${c.all} Nodes${hasOccupancy ? `, ${c.free} frei` : ''}`}>
-            {item === GEYSER ? <span className="item-icon s"><img src={nodeIcon(GEYSER)!} alt="" /></span> : <ItemIcon id={item} size="s" />}
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nodeName(item)}</span>
+            onClick={() => toggleItem(item)} onDoubleClick={() => only(item)} title={`${keyName(item)}: ${c.all} Nodes${hasOccupancy ? `, ${c.free} frei` : ''}`}>
+            {item === GEYSER ? <span className="item-icon s"><img src={nodeIcon(GEYSER)!} alt="" /></span> : <ItemIcon id={keyItem(item)} size="s" />}
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{keyName(item)}</span>
             <span className="num muted" style={{ marginLeft: 'auto' }}>{hasOccupancy ? `${c.free}/${c.all}` : c.all}</span>
           </button>
         ))}
       </div>
+      <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Wasserextraktoren brauchen keine Node, sie pumpen aus jedem Gewässer. „Wasser (Brunnen)“ sind Brunnen-Satelliten für den Druckerzeuger.</span>
       {hasOccupancy && <span className="muted" style={{ fontSize: 'var(--fs-caption)' }}>Zahlen: frei / gesamt. Belegte Nodes haben einen Punkt; nah herangezoomt steht daneben, welches Gebäude dort steht. Klick zeigt Details.</span>}
     </div>
   );
