@@ -21,3 +21,44 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npx vite build
+      # Fertigen Build für den Deploy-Job weitergeben
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: dist
+          path: dist
+          retention-days: 3
+
+  # Deploy nach Netlify aus GitHub heraus: verbraucht keine Netlify-Build-Minuten
+  # (der Legacy-Gratistarif hat nur 300 Minuten im Monat). Läuft nur, wenn die Secrets
+  # NETLIFY_AUTH_TOKEN und NETLIFY_SITE_ID im Repo hinterlegt sind (siehe README).
+  deploy:
+    name: Deploy nach Netlify
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: { group: netlify-deploy, cancel-in-progress: true }
+    env:
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.NETLIFY_AUTH_TOKEN != ''
+      - uses: actions/setup-node@v4
+        if: env.NETLIFY_AUTH_TOKEN != ''
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: env.NETLIFY_AUTH_TOKEN != ''
+      - uses: actions/download-artifact@v4
+        if: env.NETLIFY_AUTH_TOKEN != ''
+        with:
+          name: dist
+          path: dist
+      - name: Auf Netlify veröffentlichen
+        if: env.NETLIFY_AUTH_TOKEN != ''
+        run: npx --yes netlify-cli@27 deploy --prod --dir=dist --functions=netlify/functions --message "GitHub ${GITHUB_SHA::7}"
+      - name: Hinweis ohne Secrets
+        if: env.NETLIFY_AUTH_TOKEN == ''
+        run: echo "NETLIFY_AUTH_TOKEN fehlt, Deploy übersprungen. Siehe README, Abschnitt Deploy über GitHub."

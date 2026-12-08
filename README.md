@@ -116,6 +116,19 @@ Die Seite "Anleitung für den Host" zeigt Platzhalter. Bildschirmfotos als `publ
 
 ---
 
+## Deploy über GitHub (spart Netlify-Build-Minuten)
+
+Der Legacy-Gratistarif von Netlify hat 300 Build-Minuten im Monat als harte Grenze. Sind sie aufgebraucht,
+baut Netlify bis zum Monatsende nichts mehr. Deshalb kann GitHub Actions bauen und das fertige Ergebnis
+direkt veröffentlichen (Job "Deploy nach Netlify" in `.github/workflows/ci.yml`). Einmalig einrichten:
+
+1. Netlify: Avatar oben rechts → **User settings** → **Applications** → **Personal access tokens** → **New access token**, Namen eingeben, Token kopieren.
+2. Netlify: Projekt öffnen → **Project configuration** → **General** → **Project details** → **Project ID** kopieren.
+3. GitHub: Repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**:
+   `NETLIFY_AUTH_TOKEN` = Token aus Schritt 1, `NETLIFY_SITE_ID` = ID aus Schritt 2.
+4. Netlify: **Project configuration** → **Build & deploy** → **Continuous deployment** → **Build settings** → **Configure** → **Builds: Stop builds**, damit Netlify selbst keine Minuten mehr verbraucht.
+5. GitHub: Repo → **Actions** → letzten Lauf von "CI" öffnen → **Re-run all jobs**. Danach deployt jeder Push auf main automatisch.
+
 ## Karte und Aufgaben
 
 - **Karte** (`/karte`): Beim Sync wird zusätzlich eine kompakte Geometrie aller Bauten erzeugt (Fundamente, Wände, Dächer, Gebäude, Bänder, Rohre, Schienen, Stromleitungen, Hypertubes; ca. 350 KB komprimiert) und als `map/<id>` neben dem Snapshot gespeichert. Die .sav verlässt den Browser weiterhin nicht. Die Spielkarte im Hintergrund liegt in `public/map` (Übersicht und 4×4 Kacheln, erzeugt mit `npx tsx scripts/import-map.ts <map.avif>` aus der 8192-px-Karte von Ficsit Remote Monitoring, `www/map/map.avif`). Sie ist auf den Bereich `MAP_IMAGE_BOUNDS` in `src/shared/map.ts` gespannt (X −324698,17 bis 425301,83, Y −375000 bis 375000 cm). Die Grafik stammt aus dem Spiel, deshalb bleibt das Repo privat.
