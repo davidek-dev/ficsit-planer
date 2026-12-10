@@ -12,8 +12,8 @@ describe('Rechner', () => {
   it('versteht Komma und Punkt als Dezimalzeichen und Tausenderpunkte', () => {
     expect(evaluate('1,5*2')).toBe(3);
     expect(evaluate('1.5*2')).toBe(3);
-    expect(evaluate('1.234.567')).toBe(1234567);
-    expect(evaluate('1.234,5')).toBe(1234.5);
+    expect(evaluate('9.876.543')).toBe(9876543);
+    expect(evaluate('9.876,5')).toBe(9876.5);
   });
   it('Prozent, Funktionen, ans, implizite Multiplikation', () => {
     expect(evaluate('250%*60')).toBe(150);
@@ -30,8 +30,8 @@ describe('Rechner', () => {
     expect(() => evaluate('(1+2')).toThrow('„)“ fehlt');
   });
   it('gibt Ergebnisse so aus, dass man sie wieder eingeben kann', () => {
-    expect(plainNumber(1234.5)).toBe('1234,5');
+    expect(plainNumber(9876.5)).toBe('9876,5');
     expect(plainNumber(1 / 3)).toBe('0,333333');
-    expect(evaluate(plainNumber(1234.5))).toBe(1234.5);
+    expect(evaluate(plainNumber(9876.5))).toBe(9876.5);
   });
 });
